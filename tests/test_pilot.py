@@ -154,12 +154,15 @@ with writer_lock(run):
             child.wait(timeout=10)
 
 
-def test_runner_resume_skips_success_and_rejects_changed_code(synthetic_run, monkeypatch):
+@pytest.mark.parametrize("profile", ["pilot", "full_study"])
+def test_runner_resume_skips_success_and_rejects_changed_code(synthetic_run, monkeypatch, profile):
     from src import run_experiments
     from src import inference
     import transformers
     manifest, config, plan = load_run(synthetic_run)
-    config["purpose"] = read(ROOT / "config/pilot.json")["purpose"]
+    defaults = read(ROOT / f"config/{profile}.json")
+    config["purpose"] = defaults["purpose"]
+    config["question_split"] = defaults["question_split"]
     # Seal an executable test configuration, keeping all mocked results in the synthetic directory.
     manifest = save_manifest(synthetic_run, config, plan, read(synthetic_run / "questions.json"),
                              {}, {}, {"model": {"snapshot_path": "mock"}})
@@ -191,10 +194,17 @@ def test_runner_resume_skips_success_and_rejects_changed_code(synthetic_run, mon
     monkeypatch.setattr(inference, "hardware", lambda c: {"mock": True})
     monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", lambda *a, **k: object())
     monkeypatch.setattr(run_experiments, "reconstruct", lambda *args: "mock")
-    run_experiments.execute(synthetic_run)
+    from src.notifications import Notifications
+    emails = []
+    monkeypatch.setattr("src.notifications.send_email", lambda *args: emails.append(args) or True)
+    run_experiments.execute(synthetic_run, notifications=Notifications(synthetic_run))
+    assert "100%" in emails[-1][0]
+    assert read(synthetic_run / "execution-summary.json")["status"] == "complete"
     assert seen == [missing["evaluation_id"]]
     assert all((synthetic_run / "records" / name).read_bytes() == contents for name, contents in before.items())
-    run_experiments.execute(synthetic_run)
+    email_count = len(emails)
+    run_experiments.execute(synthetic_run, notifications=Notifications(synthetic_run))
+    assert len(emails) == email_count
     assert seen == [missing["evaluation_id"]]  # Completed resume does not load the model or score again.
     monkeypatch.setattr("src.artifacts.environment", lambda: {"changed": True})
     with pytest.raises(ValueError, match="Resume rejected"):
@@ -229,3 +239,27 @@ def test_real_tokenizer_new_prompt_budget_prefix_and_reconstruction():
     corrupted = dict(case, prompt_sha256="changed")
     with pytest.raises(ValueError, match="reconstruction changed"):
         reconstruct(tokenizer, corrupted, {"mmlu_pro:42": question}, {"stream": stream})
+
+
+def test_full_study_analysis_projects_configured_sample_counts(synthetic_run, tmp_path, monkeypatch):
+    # Synthetic observations only: exercise the test-split analysis branch at a small size.
+    import csv
+    from src import plotting
+    _, config, plan = load_run(synthetic_run)
+    config["question_split"] = "test"
+    manifest = save_manifest(synthetic_run, config, plan,
+                             read(synthetic_run / "questions.json"), {}, {}, {})
+    for case in plan:
+        save(synthetic_run / "records" / f"{case['evaluation_id']}.json",
+             record(case, identity=manifest["identity"]))
+    monkeypatch.setattr(plotting, "plot", lambda *args: None)
+    settings = read(ROOT / "config/analysis.json")
+    settings["bootstrap_resamples"] = 2
+    output = tmp_path / "synthetic-full-study-analysis"
+    analyze(synthetic_run, output, settings)
+    with (output / "timing_memory.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        repeats = 1 if int(row["context_budget"]) == 0 else len(config["distractor_seeds"])
+        expected = .1 * config["sample_counts"][row["dataset"]] * repeats / 3600
+        assert float(row["estimated_main_forward_hours"]) == pytest.approx(expected)

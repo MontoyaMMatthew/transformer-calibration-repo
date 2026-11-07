@@ -132,7 +132,7 @@ class PortabilityTests(unittest.TestCase):
             output = root / "backups/example.tar.gz"
             command = [sys.executable, str(setup_common.ROOT / "scripts/package_run.py"),
                        "--include", str(run), "--output", str(output)]
-            env = dict(os.environ, TRANSFORMER_CALIBRATION_PERSISTENT_ROOT=str(root))
+            env = dict(os.environ, TRANSFORMER_CALIBRATION_PERSISTENT_ROOT=str(root), TC_EMAIL_ENABLED="0")
             result = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
             self.assertIn("Verified 1 members", result.stdout)
             with tarfile.open(output) as archive:

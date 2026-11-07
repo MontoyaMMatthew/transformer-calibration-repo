@@ -12,12 +12,7 @@ except ImportError:
     from setup_common import persistent_root
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--include", type=Path, nargs="+", required=True,
-                        help="Run, analysis and/or benchmark directories")
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
+def package(args):
     output = args.output.expanduser().resolve()
     root = persistent_root()
     if not output.is_relative_to(root) or output.exists():
@@ -46,6 +41,29 @@ def main():
     checksum = hashlib.sha256(output.read_bytes()).hexdigest()
     output.with_suffix(output.suffix + ".sha256").write_text(f"{checksum}  {output.name}\n")
     print(f"Verified {len(members)} members: {output}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include", type=Path, nargs="+", required=True,
+                        help="Run, analysis and/or benchmark directories")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    # Direct script invocation places scripts/, rather than the repo, on sys.path.
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from src.notifications import Notifications
+    notifications = Notifications(args.output.resolve().parent / (args.output.name + ".notifications"),
+                                  label=args.output.name)
+    notifications.phase = "packaging"
+    with notifications.watch():
+        notifications.emit("packaging-start", "Starting packaging",
+                           f"Creating and verifying archive: {args.output.resolve()}\n"
+                           "ETA depends on archive size and storage throughput; unavailable.")
+        package(args)
+        notifications.emit("packaging-finished", "Packaging finished",
+                           f"Archive verified: {args.output.resolve()}\nChecksum sidecars saved.\n"
+                           "Ready to copy to independent backup storage.")
 
 
 if __name__ == "__main__":

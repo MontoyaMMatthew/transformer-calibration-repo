@@ -1,28 +1,37 @@
-"""Prepare on CPU, explicitly execute on GPU, or resume an immutable pilot."""
+"""Prepare on CPU, explicitly execute on GPU, or resume an immutable pilot or full study."""
 
 import argparse
 import logging
+import math
 import os
 import time
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 
 from scripts.setup_common import ROOT, configure_paths, resource_pins
 from src.artifacts import (environment, load_records, load_run, now, persistent_path, read,
                            save, save_manifest, verify_record, writer_lock)
 from src.data import prepare
+from src.notifications import Notifications
 from src.prompts import HEADING, reconstruct
 
 
 def validate_config(config):
-    expected = read(ROOT / "config/pilot.json")
+    if not isinstance(config, dict):
+        raise ValueError("Experiment configuration must be an object")
+    profiles = {"validation": "pilot.json", "test": "full_study.json"}
+    split = config.get("question_split")
+    if not isinstance(split, str) or split not in profiles:
+        raise ValueError("Use validation for a pilot or test for a full study")
+    expected = read(ROOT / "config" / profiles[split])
     if set(config) != set(expected):
-        raise ValueError("Unsupported or missing pilot configuration keys")
+        raise ValueError("Unsupported or missing experiment configuration keys")
     mutable = {"sample_counts", "selection_seed", "batch_size", "minimum_vram_gib"}
     for key in set(expected) - mutable:
-        if config[key] != expected[key]:
-            raise ValueError(f"Unsupported pilot setting: {key}")
-    required = {"question_split": "validation", "device": "cuda:0", "dtype": "bfloat16",
+        if type(config[key]) is not type(expected[key]) or config[key] != expected[key]:
+            raise ValueError(f"Unsupported experiment setting: {key}")
+    required = {"question_split": split, "device": "cuda:0", "dtype": "bfloat16",
                 "attention": "sdpa", "sdpa_backend": "FLASH_ATTENTION", "enable_thinking": False,
                 "use_cache": False, "quantization": False, "logits_to_keep": 1,
                 "reserved_answer_tokens": 1, "prompt_heading": HEADING,
@@ -30,10 +39,14 @@ def validate_config(config):
                 "distractor_seeds": [11, 22, 33],
                 "max_attempts": 3}
     if any(config[key] != value for key, value in required.items()):
-        raise ValueError("Scientific settings differ from the supported pilot protocol")
-    if (set(config["sample_counts"]) != {"mmlu_pro", "arc_challenge"} or
+        raise ValueError("Scientific settings differ from the supported experiment protocol")
+    if (not isinstance(config["sample_counts"], dict) or
+            set(config["sample_counts"]) != {"mmlu_pro", "arc_challenge"} or
             any(type(v) is not int or v < 1 for v in config["sample_counts"].values()) or
-            config["batch_size"] not in [1, 2, 4] or config["minimum_vram_gib"] <= 0):
+            type(config["selection_seed"]) is not int or
+            type(config["batch_size"]) is not int or config["batch_size"] not in [1, 2, 4] or
+            type(config["minimum_vram_gib"]) not in (int, float) or
+            not math.isfinite(config["minimum_vram_gib"]) or config["minimum_vram_gib"] <= 0):
         raise ValueError("Invalid sample, batch, or hardware configuration")
 
 
@@ -51,9 +64,10 @@ def prepare_run(run, config, paths):
     tokenizer = AutoTokenizer.from_pretrained(resources["model"]["snapshot_path"], local_files_only=True)
     questions, selection, streams, plan = prepare(tokenizer, resources, config)
     # Reconstruct every input before sealing; save human-readable examples for review.
+    first_question = min(questions)
     for case in plan:
         prompt = reconstruct(tokenizer, case, questions, streams)
-        if case["context_budget"] in [0, 32768] and case["question_key"] == sorted(questions)[0]:
+        if case["context_budget"] in [0, 32768] and case["question_key"] == first_question:
             audit = run / "audit_prompts" / f"{case['evaluation_id']}.txt"
             audit.parent.mkdir(parents=True, exist_ok=True)
             audit.write_text(prompt)
@@ -64,7 +78,21 @@ def prepare_run(run, config, paths):
     print(f"Prepared {len(plan)} evaluations at {run}; no model inference started", flush=True)
 
 
-def execute(run, max_new_records=None, pause_after=0, benchmark=None):
+
+@contextmanager
+def run_log(run):
+    log = logging.getLogger("calibration")
+    log.setLevel(logging.INFO)
+    handler = logging.FileHandler(run / "run.log")
+    log.addHandler(handler)
+    try:
+        yield log
+    finally:
+        log.removeHandler(handler)
+        handler.close()
+
+
+def execute(run, max_new_records=None, pause_after=0, benchmark=None, notifications=None):
     from transformers import AutoTokenizer
     from src.inference import Scorer, hardware
     manifest, config, plan = load_run(run, check_environment=True)
@@ -87,80 +115,91 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None):
     questions, streams = read(run / "questions.json"), read(run / "distractors.json")
     records = load_records(run, plan, manifest["identity"])
     pending = [c for c in plan if c["evaluation_id"] not in records]
+    if notifications:
+        notifications.begin(plan, records, resumed=notifications.phase != "preparing questions")
     if not pending:
         print(f"All {len(plan)} evaluations already saved; no model loaded", flush=True)
         return
+    if notifications:
+        notifications.phase = "loading model and checking GPU"
     scorer = Scorer(resources["model"]["snapshot_path"], tokenizer, config)
     save(run / "attention-check.json", scorer.attention_check(
         next(c for c in plan if c["context_budget"] == 2048),
         reconstruct(tokenizer, next(c for c in plan if c["context_budget"] == 2048), questions, streams)))
-    log = logging.getLogger("pilot")
-    log.setLevel(logging.INFO)
-    handler = logging.FileHandler(run / "run.log")
-    log.addHandler(handler)
-    (run / "records").mkdir(exist_ok=True)
-    (run / "failures").mkdir(exist_ok=True)
-    buckets = defaultdict(list)
-    for case in pending:
-        buckets[(case["context_budget"], case["input_tokens"])].append(case)
-    newly_saved, stopped_early = 0, False
-    start = time.perf_counter()
-    for bucket in buckets.values():
-        for offset in range(0, len(bucket), config["batch_size"]):
-            batch = bucket[offset:offset + config["batch_size"]]
-            # Count attempts durably, including attempts interrupted before a result.
-            attempts = {c["evaluation_id"]: len(list((run / "failures").glob(c["evaluation_id"] + "-*.json")))
-                        for c in batch}
-            while any(attempts[c["evaluation_id"]] < config["max_attempts"] for c in batch):
-                active = [c for c in batch if attempts[c["evaluation_id"]] < config["max_attempts"]]
-                for c in active:
-                    eid = c["evaluation_id"]
-                    attempts[eid] += 1
-                    save(run / "failures" / f"{eid}-{attempts[eid]}.json",
-                         {"evaluation_id": eid, "attempt": attempts[eid], "started_utc": now(),
-                          "status": "started; may have been interrupted"})
-                try:
-                    prompts = [reconstruct(tokenizer, c, questions, streams) for c in active]
-                    results = scorer.score(active, prompts)
-                    for case, result in zip(active, results, strict=True):
-                        result.update(plan_identity=manifest["identity"], run_id=run.name,
-                                      attempt=attempts[case["evaluation_id"]])
-                        verify_record(result, case, manifest["identity"])
-                        save(run / "records" / f"{case['evaluation_id']}.json", result)
-                        save(run / "failures" / f"{case['evaluation_id']}-{result['attempt']}.json",
-                             {"evaluation_id": case["evaluation_id"], "attempt": result["attempt"],
-                              "status": "success", "completed_utc": now()})
-                        records[case["evaluation_id"]] = result
-                        newly_saved += 1
-                        log.info("saved %s (%s/%s)", case["evaluation_id"], len(records), len(plan))
-                    print(f"Saved {len(records)}/{len(plan)}; {active[0]['context_budget']} tokens", flush=True)
-                    break
-                except Exception as error:
+    with run_log(run) as log:
+        (run / "records").mkdir(exist_ok=True)
+        (run / "failures").mkdir(exist_ok=True)
+        buckets = defaultdict(list)
+        for case in pending:
+            buckets[(case["context_budget"], case["input_tokens"])].append(case)
+        if notifications:
+            notifications.phase = "calibration"
+        newly_saved, stopped_early = 0, False
+        start = time.perf_counter()
+        for bucket in buckets.values():
+            for offset in range(0, len(bucket), config["batch_size"]):
+                batch = bucket[offset:offset + config["batch_size"]]
+                # Count attempts durably, including attempts interrupted before a result.
+                attempts = {c["evaluation_id"]: len(list((run / "failures").glob(c["evaluation_id"] + "-*.json")))
+                            for c in batch}
+                while any(attempts[c["evaluation_id"]] < config["max_attempts"] for c in batch):
+                    active = [c for c in batch if attempts[c["evaluation_id"]] < config["max_attempts"]]
                     for c in active:
                         eid = c["evaluation_id"]
+                        attempts[eid] += 1
                         save(run / "failures" / f"{eid}-{attempts[eid]}.json",
-                             {"evaluation_id": eid, "attempt": attempts[eid], "status": "failed",
-                              "completed_utc": now(), "error": f"{type(error).__name__}: {error}"})
-                    if isinstance(error, (MemoryError, ValueError)) or "out of memory" in str(error).lower():
-                        raise
-                    log.exception("Batch failed; retrying unchanged pending inputs")
-            if pause_after and newly_saved >= pause_after:
-                save(run / "interruption-ready.json", {"saved": newly_saved})
-                while True:  # Internal recovery-test hook; parent kills this process.
-                    time.sleep(0.5)
-            if max_new_records is not None and newly_saved >= max_new_records:
-                stopped_early = True
+                             {"evaluation_id": eid, "attempt": attempts[eid], "started_utc": now(),
+                              "status": "started; may have been interrupted"})
+                    try:
+                        prompts = [reconstruct(tokenizer, c, questions, streams) for c in active]
+                        results = scorer.score(active, prompts)
+                        for case, result in zip(active, results, strict=True):
+                            result.update(plan_identity=manifest["identity"], run_id=run.name,
+                                          attempt=attempts[case["evaluation_id"]])
+                            verify_record(result, case, manifest["identity"])
+                            save(run / "records" / f"{case['evaluation_id']}.json", result)
+                            save(run / "failures" / f"{case['evaluation_id']}-{result['attempt']}.json",
+                                 {"evaluation_id": case["evaluation_id"], "attempt": result["attempt"],
+                                  "status": "success", "completed_utc": now()})
+                            records[case["evaluation_id"]] = result
+                            newly_saved += 1
+                            log.info("saved %s (%s/%s)", case["evaluation_id"], len(records), len(plan))
+                        print(f"Saved {len(records)}/{len(plan)}; {active[0]['context_budget']} tokens", flush=True)
+                        if notifications:
+                            notifications.update({c["evaluation_id"]: records[c["evaluation_id"]] for c in active})
+                        if notifications and len(records) < len(plan):
+                            notifications.checkpoint({}, active[-1])
+                        break
+                    except Exception as error:
+                        for c in active:
+                            eid = c["evaluation_id"]
+                            save(run / "failures" / f"{eid}-{attempts[eid]}.json",
+                                 {"evaluation_id": eid, "attempt": attempts[eid], "status": "failed",
+                                  "completed_utc": now(), "error": f"{type(error).__name__}: {error}"})
+                        if isinstance(error, (MemoryError, ValueError)) or "out of memory" in str(error).lower():
+                            raise
+                        log.exception("Batch failed; retrying unchanged pending inputs")
+                if pause_after and newly_saved >= pause_after:
+                    save(run / "interruption-ready.json", {"saved": newly_saved})
+                    while True:  # Internal recovery-test hook; parent kills this process.
+                        time.sleep(0.5)
+                if max_new_records is not None and newly_saved >= max_new_records:
+                    stopped_early = True
+                    break
+            if stopped_early:
                 break
-        if stopped_early:
-            break
-    save(run / "execution-summary.json", {
-        "finished_utc": now(), "expected": len(plan), "saved": len(records),
-        "missing": [c["evaluation_id"] for c in plan if c["evaluation_id"] not in records],
-        "status": "complete" if len(records) == len(plan) else "incomplete",
-        "model_load_seconds": scorer.load_seconds, "execution_wall_seconds": time.perf_counter() - start,
-        "hardware": gpu})
-    if len(records) < len(plan) and not stopped_early:
-        raise RuntimeError("Pilot incomplete; inspect attempts and completeness before analysis")
+        save(run / "execution-summary.json", {
+            "finished_utc": now(), "expected": len(plan), "saved": len(records),
+            "missing": [c["evaluation_id"] for c in plan if c["evaluation_id"] not in records],
+            "status": "complete" if len(records) == len(plan) else "incomplete",
+            "model_load_seconds": scorer.load_seconds, "execution_wall_seconds": time.perf_counter() - start,
+            "hardware": gpu})
+        if notifications:
+            notifications.checkpoint({})
+        if notifications and stopped_early and len(records) < len(plan):
+            notifications.stopped_early()
+        if len(records) < len(plan) and not stopped_early:
+            raise RuntimeError("Experiment incomplete; inspect attempts and completeness before analysis")
 
 
 def main():
@@ -182,11 +221,17 @@ def main():
     if args.resume and (args.run_dir or args.prepare_only):
         parser.error("--resume cannot be combined with --run-dir or --prepare-only")
     run = persistent_path(args.resume or args.run_dir)
-    with writer_lock(run):
+    notifications = Notifications(run)
+    with writer_lock(run), notifications.watch():
         if args.config:
-            prepare_run(run, read(args.config), paths)
+            config = read(args.config)
+            notifications.preparing(config)
+            prepare_run(run, config, paths)
+            notifications.prepared(run, args.prepare_only)
         if not args.prepare_only:
-            execute(run, args.max_new_records, args.pause_after, args.benchmark_report)
+            if args.resume:
+                notifications.phase = "validating saved calibration run"
+            execute(run, args.max_new_records, args.pause_after, args.benchmark_report, notifications)
 
 
 if __name__ == "__main__":

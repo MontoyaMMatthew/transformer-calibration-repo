@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import numpy as np
 from scripts.setup_common import ROOT, configure_paths
 from src.artifacts import (file_hash, load_records, load_run, now, persistent_path,
                            read, save)
+from src.notifications import Notifications, duration
 from src.metrics import METRICS, aggregate, calibration_bins, example, seed_mean
 
 
@@ -134,6 +136,8 @@ def analyze(run, output, settings):
             summary.append(row)
             deltas.append(delta)
         print(f"Analyzed {dataset}: {len(ids)} complete questions", flush=True)
+    main_counts = (config["sample_counts"] if config["question_split"] == "test"
+                   else read(ROOT / "config/full_study.json")["sample_counts"])
     # Timing/memory includes every saved observation, including incomplete-question data.
     for dataset in config["sample_counts"]:
         for budget in config["context_budgets"]:
@@ -145,7 +149,7 @@ def analyze(run, output, settings):
                                "questions_per_second": 1 / mean_seconds,
                                "max_peak_reserved_bytes": max(r["peak_reserved_bytes"] for r in rows),
                                "min_headroom_fraction": min(r["minimum_headroom_fraction"] for r in rows),
-                               "estimated_main_forward_hours": mean_seconds * (1000 if dataset == "mmlu_pro" else 500) * (1 if budget == 0 else len(config["distractor_seeds"])) / 3600})
+                               "estimated_main_forward_hours": mean_seconds * main_counts[dataset] * (1 if budget == 0 else len(config["distractor_seeds"])) / 3600})
     for name, rows in [("metrics_by_seed", all_seed), ("metrics_summary", summary),
                        ("baseline_deltas", deltas), ("diagnostics", diagnostics),
                        ("calibration_bins", bins_rows), ("timing_memory", timing)]:
@@ -169,7 +173,20 @@ def main():
     if (settings["ece_bins"] != [10, 15, 20] or settings["bootstrap_resamples"] < 2 or
             not 0 < settings["confidence_level"] < 1):
         raise ValueError("Invalid analysis configuration")
-    analyze(args.run.resolve(), args.output, settings)
+    notifications = Notifications(args.output.resolve().parent / (args.output.name + ".notifications"),
+                                  label=args.run.name)
+    notifications.phase = "analysis"
+    with notifications.watch():
+        _, _, plan = load_run(args.run.resolve())
+        units = len(plan) * settings["bootstrap_resamples"]
+        notifications.emit(f"analysis-start:{args.output.resolve()}", "Starting analysis",
+                           f"Analyzing saved calibration results.\nOutput: {args.output.resolve()}\n"
+                           f"Estimated analysis time: {notifications.phase_estimate('analysis', units)}.")
+        analyze(args.run.resolve(), args.output, settings)
+        notifications.remember_timing("analysis", units)
+        notifications.emit(f"analysis-finished:{args.output.resolve()}", "Analysis finished",
+                           f"Analysis finished successfully in {duration(time.monotonic() - notifications.started)}.\n"
+                           f"Reports and plots: {args.output.resolve()}")
 
 
 if __name__ == "__main__":

@@ -3,13 +3,19 @@
 import numpy as np
 
 
+def study_label(purpose):
+    if "synthetic" in purpose.lower():
+        return "synthetic validation"
+    return "full study" if purpose.startswith("full study;") else "pilot"
+
+
 def plot(output, summary, deltas, bins_rows, timing, purpose, completeness):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     figures = output / "figures"
     figures.mkdir()
-    run_label = "synthetic validation" if "synthetic" in purpose.lower() else "pilot"
+    run_label = study_label(purpose)
 
     def finish(fig, dataset, name):
         fig.suptitle(f"{dataset} — {run_label} ({completeness})", fontsize=11)
