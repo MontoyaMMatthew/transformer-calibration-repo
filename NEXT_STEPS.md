@@ -1,5 +1,12 @@
 # Next steps
 
+November 7 update: the A40 pilot's saved results are complete (640/640
+evaluations, 40/40 questions). Full-study test-split support and
+`config/full_study.json` are implemented. Follow [full-study setup](docs/FULL_STUDY.md)
+to freeze the final source, prepare fresh inputs, and explicitly launch the full
+study. Email is optional. The earlier setup checklist below is historical;
+its references to an unstarted pilot no longer describe the saved results.
+
 RunPod update, October 18: the checkout is on `dev`, the A40 environment and
 pinned resources are prepared on `/workspace`, and separate 32K runtime/recovery
 validation passed. The scientific pilot runner, CPU metrics/figures and batch

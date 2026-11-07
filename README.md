@@ -4,6 +4,10 @@ Azure infrastructure for Qwen3-4B inference experiments. One Ubuntu Data Science
 
 For the course pilot, see the [quickstart notebook](notebooks/pilot_pipeline_walkthrough.ipynb), including complete RunPod and alternative Linux VM/Colab commands and embedded results. The runner accepts compatible NVIDIA GPUs by capability, requires 16.2 GiB usable VRAM at startup (the pilot's conservative peak plus 10%), and uses an explicitly configured storage root. Extracted source ZIPs do not require Git. For the recorded Azure CPU development / RunPod GPU workflow, see [RunPod decisions](docs/RUNPOD_WORKFLOW.md) and the [historical A40 setup record](docs/RUNPOD_PILOT.md).
 
+For the 1,500-question, 24,000-evaluation test-split experiment, see [full-study configuration and launch](docs/FULL_STUDY.md).
+
+Email notifications are **disabled by default**. Instructors can run the experiments without email credentials or an email account; leave `TC_EMAIL_ENABLED` unset or set to `0`. To opt in, see [email notification setup](docs/EMAIL_NOTIFICATIONS.md).
+
 Defaults: South Central US, 256 GiB Standard SSD LRS, a static public IP, key-only SSH restricted to your address, and daily shutdown at 23:00 Denver time. The pinned image is `microsoft-dsvm:ubuntu-2204:2204-gen2:25.06.18`; Azure's South Central US catalog verified it as x64, Generation 2, with no Marketplace purchase plan on September 24, 2026. Actual CPU/GPU quota, allocation, and GPU runtime compatibility still need verification in your personal subscription.
 
 The DSVM supplies the NVIDIA/CUDA software stack. Create your own project venv for PyTorch, Transformers, and experiment dependencies. There is no separate driver installer or Azure Machine Learning workspace in this configuration.

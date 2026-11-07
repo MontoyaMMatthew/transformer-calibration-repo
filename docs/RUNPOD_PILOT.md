@@ -1,5 +1,10 @@
 # A40 pilot preparation and launch
 
+November 7 update: the saved pilot completed all 640 evaluations for 40
+questions. The preparation notes below describe the earlier October 18 state.
+Use [full-study configuration and launch](FULL_STUDY.md) for the new 1,500-question
+test-split study; full-study inference has not started.
+
 For the current course workflow, use the [quickstart notebook](../notebooks/pilot_pipeline_walkthrough.ipynb).
 The historical setup below used an A40, 44 GiB minimum VRAM, and 25% headroom.
 Current defaults accept compatible NVIDIA GPU models and require 16.2 GiB usable VRAM
@@ -135,6 +140,10 @@ scripts/runpod -m src.run_experiments --resume artifacts/runs/pilot-a40
 scripts/runpod -m src.analyze_results --run artifacts/runs/pilot-a40 \
   --config config/analysis.json --output artifacts/analyses/pilot-a40-v1
 ```
+
+Email is disabled by default; no email credentials are needed to run these
+commands. For optional phase and question-progress emails, configure the ignored
+`.env` on the execution host using [email notification setup](EMAIL_NOTIFICATIONS.md).
 
 Use a persistent terminal session for execution. Resume keeps the saved
 question/distractor plan, validates inputs and score records, and rejects

@@ -1,5 +1,12 @@
 # Experiment design and result generation plan
 
+Implementation update, November 7, 2026: the saved A40 pilot completed 640/640
+evaluations for 40 validation questions. `config/full_study.json` now defines
+1,000 MMLU-Pro and 500 ARC-Challenge test questions with the same scientific
+settings. The runner validates pilot/full-study profiles separately. See
+[full-study setup](FULL_STUDY.md) for preparation and execution; no main-study
+inference has been started by this update. Earlier status entries below are historical.
+
 Status: design recorded October 3, 2026. Sample counts remain subject to pilot timing; the original proposed structure below is retained alongside the implementation update.
 
 Implementation update, October 18: the validation-split pilot runner, CPU analysis,
