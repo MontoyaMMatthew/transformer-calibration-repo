@@ -1,0 +1,426 @@
+% Compile with pdfLaTeX from paper/ (or upload this file and figures/ to Overleaf).
+% The bibliography is inline. All numerical results below are from pilot-a40-v1.
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx}
+\usepackage{graphicx}
+\usepackage{cite}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\urlstyle{same}
+\graphicspath{{figures/}{paper/figures/}}
+\newcommand{\ind}{\mathbf{1}}
+\newcommand{\Acc}{\operatorname{Acc}}
+\newcommand{\Conf}{\operatorname{Conf}}
+\newcommand{\ECE}{\operatorname{ECE}}
+\newcommand{\NLL}{\operatorname{NLL}}
+\newcommand{\BS}{\operatorname{BS}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\incomplete}[1]{\par\noindent\textit{[#1 incomplete.]}\par}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,
+  columns=fullflexible,keepspaces=true,frame=single,showstringspaces=false}
+
+\title{Quantifying Transformer Confidence and Accuracy Trajectories Under Non-Ideal Conditions}
+\author{\IEEEauthorblockN{Matthew M. Montoya}
+\IEEEauthorblockA{Johns Hopkins University\\Engineering for Professionals\\
+\texttt{mmonto16@jh.edu}}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Additional context can affect a language model's answers without producing a corresponding change in confidence. This study examines accuracy and confidence calibration under a controlled intervention that prepends increasing amounts of WikiText-103 background to fixed multiple-choice questions. A fixed Qwen3-4B checkpoint is evaluated with thinking disabled on MMLU-Pro and ARC-Challenge. The protocol compares a no-background baseline with total context budgets from 2,048 to 32,768 tokens, using three  background realizations per question (three seeds). Confidence is the maximum probability obtained by normalizing valid answer-label logits. Accuracy, expected calibration error (ECE), answer-choice negative log-likelihood, Brier score, and entropy describe performance and probability quality; paired question-level bootstrap intervals quantify sampling uncertainty. A pilot (preliminary results) completed 640 forward passes for 40 questions. The pilot run showcases what the full results may look like. 
+\end{abstract}
+
+
+\section{Introduction}
+The reliability of a language model depends on more than the proportion of questions it answers correctly. Confidence supplies an additional signal only when it corresponds to the likelihood that an answer is correct. A model that assigns nearly certain probability to incorrect answers provides little indication of when its predictions warrant scrutiny. Calibration describes the relationship between predicted probabilities and observed outcomes across examples. Evidence that modern neural networks can be poorly calibrated motivates measuring that relationship directly rather than inferring it from accuracy~\cite{guo2017}.
+
+For language models, calibration depends on the task and the definition of confidence. Desai and Durrett report strong in-domain calibration for pretrained Transformer classifiers~\cite{desai2020}, while Jiang et al. identify substantial miscalibration in generative question answering~\cite{jiang2021}. Kadavath et al. demonstrate useful calibration in carefully formatted multiple-choice settings and investigate additional self-evaluation signals~\cite{kadavath2022}. These findings concern different output spaces and evaluation procedures. They support a conditional account of confidence reliability, with the model, prompt, answer format, and probability calculation specified explicitly.
+
+Context is another condition under which that reliability can change. Long-context capacity does not guarantee that a model uses supplied information effectively: performance can depend on where relevant evidence appears~\cite{liu2024}. Irrelevant material can also impair problem solving~\cite{shi2023}. However, evidence of lower accuracy under distraction does not by itself establish worse calibration. A model could become less accurate and appropriately less confident, or maintain high confidence as errors increase. The distinction requires joint measurements of correctness and probability quality.
+
+This study evaluates that distinction through a controlled background-prefix intervention. The same Qwen3-4B model answers the same questions under increasing total context budgets. The background precedes each question, answer choices retain their order, and confidence comes directly from answer-label logits. Repeated background realizations preserve the pairing of questions across conditions while exposing variation due to the sampled text. Thinking is disabled so that generated reasoning length and sampled answer generation do not introduce additional sources of variation.
+
+The contribution is an empirical framework for tracing accuracy, top-label calibration, and full-choice probability quality under increasing background length. MMLU-Pro supplies the primary evaluation, and ARC-Challenge supplies a second benchmark with a different task composition. The validation pilot covers both benchmarks at every context condition. Its small sample supports a description of observed behavior within the pilot rather than a general conclusion about Transformer confidence.
+
+\section{Related Work}
+\subsection{Calibration and Probability Quality}
+Guo et al. show that high classification accuracy need not imply well-calibrated probabilities and evaluate temperature scaling as a post-processing remedy~\cite{guo2017}. Their work motivates reliability diagrams and ECE, which summarize differences between confidence and empirical accuracy. Calibration also depends on the property being assessed. Calibration of the probability assigned to the predicted class is weaker than calibration of the entire multiclass probability vector~\cite{vaicenavicius2019}. The present study therefore combines top-label ECE with negative log-likelihood (NLL) and the multiclass Brier score, which evaluate probability assignments across all supplied choices.
+
+Ovadia et al. demonstrate that predictive uncertainty measured under one input distribution can become unreliable under dataset shift~\cite{ovadia2019}. This motivates evaluating confidence as input conditions change. The intervention here retains the original question and gold answer while adding background to the prompt. It does not establish that the resulting text is outside the model's pretraining distribution, which is not fully observable.
+
+\subsection{Confidence in Language-Model Question Answering}
+Desai and Durrett study the calibration of BERT and RoBERTa classifiers across natural language inference, paraphrase detection, and commonsense reasoning~\cite{desai2020}. Their results illustrate the importance of model and distribution, but do not directly determine how an instruction-tuned causal model behaves when answer probabilities are extracted from label tokens. Jiang et al. examine generative question answering and identify limitations in the calibration of answer probabilities~\cite{jiang2021}. Their setting differs from a fixed set of answer options.
+
+Kadavath et al. examine multiple-choice probabilities alongside signals elicited by asking whether an answer is true or whether the model knows the answer~\cite{kadavath2022}. Each signal corresponds to a different prediction problem. Here, confidence is restricted to the largest probability in a normalized distribution over valid answer labels at one fixed scoring position. This definition allows a consistent comparison across context conditions without fitting a calibrator or eliciting a numerical self-report.
+
+\subsection{Distraction and Long-Context Processing}
+Liu et al. show that retrieval and question-answering performance can vary with the position of relevant information in a long input~\cite{liu2024}. Their findings motivate controlling the placement of the question and background. In this experiment, background always precedes the question; placement is part of the intervention rather than an independently varied factor.
+
+Shi et al. introduce irrelevant information into arithmetic problems and demonstrate that language models can be distracted by material that is unnecessary for solving the task~\cite{shi2023}. Their study establishes a direct motivation for evaluating distraction. The present experiment uses natural-text prefixes of increasing length and measures calibration alongside accuracy on two multiple-choice benchmarks.
+
+Chhikara compares confidence in free-generation and distractor-augmented factual question answering~\cite{chhikara2025}. That study uses plausible incorrect answer options as distractors and elicits numerical confidence. In the present protocol, the answer options remain fixed while background passages grow, and confidence is calculated from answer-label logits. The distinction matters because changing the candidate answer set and changing the preceding passage impose different constraints on a model. This study addresses their intersection with calibration through a paired length sweep, without assuming that longer background necessarily worsens probability estimates.
+
+\section{Research Project Problem}
+\subsection{Research Questions}
+The central question is: \textit{How do answer accuracy and answer-choice confidence calibration change when progressively longer WikiText background is prepended to otherwise fixed multiple-choice questions for Qwen3-4B?}
+
+Three questions define the evaluation:
+\begin{enumerate}
+\item How do accuracy and mean confidence change across context budgets?
+\item Does top-label ECE increase between the no-background baseline and the 32K condition, and how do intermediate conditions compare?
+\item Do NLL, Brier score, uncertainty measures, and the second benchmark show consistent or conflicting behavior?
+\end{enumerate}
+
+The independent variable is nominal total context budget. The outcomes are accuracy, maximum answer-choice probability, ECE, NLL, Brier score, and predictive entropy. A unique question is the sampling unit. Measurements across lengths and distractor realizations are repeated observations of that question, rather than independent questions.
+
+\subsection{Hypothesis and Primary Comparison}
+The hypothesis is that confidence becomes less reliable as distracting background increases. The primary operational comparison is the change in MMLU-Pro ECE from the baseline to 32K:
+\begin{equation}
+\Delta_{\ECE}=\frac{1}{S}\sum_{s=1}^{S}\ECE_{32\mathrm{K},s}-\ECE_0,
+\label{eq:primary}
+\end{equation}
+where $S=3$ and $\ECE_0$ is computed once on the same questions without background. A positive change indicates greater measured calibration error at the endpoint. A paired 95\% interval entirely above zero supports deterioration for that comparison; an interval spanning zero does not resolve its direction. A negative change represents the opposite observed direction.
+
+The intermediate budgets characterize the trajectory, and an endpoint difference does not establish monotonic behavior. Accuracy loss is also distinct from calibration deterioration: confidence could decline in proportion to correctness. NLL and Brier changes concern overall probability quality and cannot be attributed exclusively to calibration. ARC-Challenge provides a secondary comparison rather than an additional independent primary test.
+
+\section{Method}
+\subsection{Design and Model}
+The experiment uses a repeated-measures, inference-only design. The fixed checkpoint is \texttt{Qwen/Qwen3-4B}, a causal language model with pretraining and post-training~\cite{qwen2025}. Its model card documents a native 32,768-token context and a switch between thinking and non-thinking modes~\cite{qwencard}. Model and tokenizer revisions are identical and fixed, as recorded in Appendix~\ref{app:resources}. No additional training, fine-tuning, quantization, temperature fitting, or context extension is applied.
+
+Inference uses BF16 weights, evaluation mode, disabled gradients, no key/value cache, and PyTorch scaled dot-product attention with its Flash backend. Logits are only saved for the answer token. Valid answer logits are then converted to FP32 for normalization. Batch size is one to ensure predicted probability stability.
+
+\begin{table}[t]
+\caption{Evaluation design. Main-sample counts define the test-set protocol; reported observations are from the validation pilot.}
+\label{tab:design}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}p{0.31\columnwidth}Y@{}}
+\toprule
+Factor & Setting \\
+\midrule
+Model & Qwen3-4B, fixed model/tokenizer revision \\
+Main samples & 1,000 MMLU-Pro; 500 ARC-Challenge test questions \\
+Pilot samples & 20 validation questions per dataset \\
+Background & WikiText-103 raw training text \\
+Conditions & Baseline; 2K, 4K, 8K, 16K, 32K total budgets \\
+Background seeds & 11, 22, 33 \\
+Selection seed & 42 \\
+Scoring & Direct answer-label probabilities; batch size one \\
+Primary contrast & MMLU-Pro ECE at 32K minus baseline \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Datasets and Sampling}
+MMLU-Pro is the primary benchmark~\cite{wang2024}. It covers multiple subjects and includes challenging knowledge and reasoning questions with expanded answer sets. ARC-Challenge provides a second evaluation on grade-school science questions~\cite{clark2018}. WikiText-103 supplies natural expository text as background~\cite{merity2016}. The exact resources and revisions appear in Appendix~\ref{app:resources}.
+
+The main evaluation design specifies 1,000 eligible MMLU-Pro test questions and 500 eligible ARC-Challenge test questions, sampled without replacement. The observed pilot uses 20 validation questions from each benchmark, keeping its split separate from the main test samples. For each question, eligibility requires the fixed prompt, all answer choices, and one reserved answer token to fit within 2,048 tokens. Questions exceeding that limit are excluded from the paired sweep before sampling. Questions and choices are not truncated.
+
+MMLU-Pro sampling uses proportional subject stratification. Each subject receives the floor of its proportional allocation; remaining places are assigned by decreasing fractional remainder, with subject-name order resolving ties. Within each stratum, question IDs are sorted before seeded sampling. ARC-Challenge uses uniform sampling without subject strata. Selection seed 42 is separate from the seeds controlling background construction. The selection record preserves eligible counts, exclusions, subject allocations, and sampled IDs.
+
+Answer options retain dataset order and receive consecutive letter labels beginning with A. Gold answers are mapped through the original dataset's choice index, including ARC's original labeling scheme. Actual choice counts for each question are preserved rather than forcing a common number of choices per question across datasets. Results are reported separately for the two benchmarks. Because thinking and chain-of-thought generation are disabled, the resulting accuracy concerns direct answering and is not directly comparable with MMLU-Pro scores obtained under a chain-of-thought protocol~\cite{wang2024}.
+
+\subsection{Background Construction}
+Background is sampled from the training split of \texttt{wikitext-103-raw-v1}. Rows are sampled uniformly with replacement; whitespace-only rows are skipped, while other text, including headings, is retained. Selected rows are concatenated with newline separators until the stream is long enough for the largest condition. This procedure can produce fragments and article boundaries rather than a single coherent document.
+
+For each dataset, question ID, and background seed, a stable cryptographic digest initializes an independent pseudorandom stream. The seeds 11, 22, and 33 change the background text, while successive nonzero budgets use increasingly long prefixes of the same question-specific stream. Source row indices, character offsets, text, and hashes preserve exact reconstruction. The baseline contains no background and is evaluated once per question.
+
+The term \emph{distractor} denotes the role of this added text in the design. Sampling from WikiText does not verify semantic irrelevance for each question, and incidental helpful overlap is possible. No prediction-dependent filtering is applied. Accordingly, the intervention is interpreted as background intended to be irrelevant, with its source and construction held fixed.
+
+\subsection{Prompt and Token Budgets}
+The user message contains a fixed instruction, the heading \texttt{Background text:}, the background, the question, and its labeled choices. The baseline retains the same headings with an empty background field. The neutral heading avoids explicitly identifying the material as irrelevant. The pinned tokenizer renders the message with \texttt{enable\_thinking=False} and \texttt{add\_generation\_prompt=True}; the literal suffix \texttt{Answer:} is appended. Appendix~\ref{app:prompt} gives the message and scoring convention.
+
+The 0K label denotes a no-background baseline, not an empty input. Nonzero conditions use total budgets
+\begin{equation}
+L\in\{2048,4096,8192,16384,32768\}.
+\end{equation}
+For the assembled prompt $x$, the constraint is
+\begin{equation}
+T(x)+1\leq L,
+\label{eq:budget}
+\end{equation}
+where $T(x)$ counts every rendered token, including instructions, choices, separators, chat formatting, and the answer prefix. One token is reserved for the answer even though scoring does not append a generated answer. The 32K condition therefore does not contain 32,768 background tokens in addition to the question.
+
+Background prefixes terminate at tokenizer-derived character boundaries. The complete prompt is retokenized when selecting a prefix, avoiding the assumption that token counts of separately encoded fragments add exactly. Saved records include actual input and background counts and the shortfall from the nominal budget. The implemented preparation check requires a nonzero-condition shortfall between zero and four tokens after the reserved answer token.
+
+This intervention also changes the question's absolute position and its distance from the initial instruction. Those positional changes are part of the prefix-length treatment; the design does not isolate token count from every content or position effect.
+
+\subsection{Answer Scoring and Confidence}
+For question $i$, condition $\ell$, background realization $s$, and valid choice $k$, let $z_{i\ell sk}$ be the label logit at the answer position. With $K_i$ supplied choices,
+\begin{equation}
+p_{i\ell sk}=\frac{\exp(z_{i\ell sk})}{\sum_{j=1}^{K_i}\exp(z_{i\ell sj})}.
+\end{equation}
+The prediction and confidence are
+\begin{equation}
+\hat y_{i\ell s}=\arg\max_k p_{i\ell sk},\qquad
+c_{i\ell s}=\max_k p_{i\ell sk}.
+\end{equation}
+Ties select the first label in the saved choice order. Stable FP32 log-softmax produces log-probabilities, from which probabilities are computed. This is a distribution conditional on the supplied labels, rather than a probability over unrestricted generated answers.
+
+Each completion consists of a leading space followed by one answer letter, such as \texttt{ A}. Preparation verifies that this completion appends exactly one distinct token to the actual answer prefix and leaves the preceding tokens unchanged. The label-token mapping is saved with each case. No generation temperature, sampling filter, sampled explanation, or verbal confidence prompt is used.
+
+\subsection{Metrics}
+For one dataset, condition, and seed, the accuracy and confidence are defined as follows: 
+\begin{equation}
+\Acc=\frac{1}{n}\sum_i\ind[\hat y_i=y_i],\qquad
+\Conf=\frac{1}{n}\sum_i c_i.
+\end{equation}
+Top-label calibration concerns agreement between confidence and the probability that the selected answer is correct. ECE estimates departures from that relationship using confidence bins~\cite{guo2017}:
+\begin{equation}
+\ECE=\sum_{b=1}^{B}\frac{|I_b|}{n}
+\left|\Acc(I_b)-\Conf(I_b)\right|.
+\end{equation}
+The primary calculation uses ten equal-width bins. Bins are left-closed and right-open, except the final bin includes confidence one. Empty bins receive zero weight. Counts, accuracy, and mean confidence are retained for reliability diagrams. Calculations with 15 and 20 bins assess sensitivity. ECE concerns binned top-label calibration rather than the entire multiclass distribution~\cite{vaicenavicius2019}.
+
+Full-choice probability quality is measured by
+\begin{equation}
+\NLL=-\frac{1}{n}\sum_i\log p_{i,y_i},
+\end{equation}
+and the multiclass Brier score
+\begin{equation}
+\BS=\frac{1}{n}\sum_i\sum_{k=1}^{K_i}
+\left(p_{ik}-\ind[y_i=k]\right)^2.
+\end{equation}
+NLL uses saved log-probabilities and natural logarithms. With one correct label and no weighting or smoothing, categorical cross-entropy equals NLL, so the report uses one cross-entropy (NLL) measure. Brier errors are summed across choices, without division by the number of choices, and averaged across questions.
+
+Predictive entropy and its normalized form are
+\begin{equation}
+H_i=-\sum_{k=1}^{K_i}p_{ik}\log p_{ik},\qquad
+H_i^{\mathrm{norm}}=H_i/\log K_i.
+\end{equation}
+Entropy and NLL are measured in nats. The signed confidence gap, $\Conf-\Acc$, describes aggregate overconfidence or underconfidence, but can hide cancellation between examples. Additional diagnostics record confidence on errors, changes in predicted labels, and transitions between correct and incorrect answers. Confidence on errors is undefined when no errors occur, rather than zero.
+
+\subsection{Aggregation and Uncertainty}
+Metrics are computed separately for each dataset, budget, and background seed. Nonzero-condition summaries average the three seed-specific metric values; they do not average probability vectors before scoring. Averaging vectors would evaluate an ensemble across backgrounds. The shared baseline contributes one prediction per question.
+
+Uncertainty uses 2,000 question-level bootstrap resamples with replacement and analysis seed 2026. MMLU-Pro resampling preserves the sample's subject allocations, while ARC questions are resampled without subject strata. Each sampled question retains all its conditions and seed realizations. Metrics, including the nonlinear ECE statistic, are recomputed within each resample. The same sampled question IDs are used for each paired contrast, and the 2.5th and 97.5th percentiles define the 95\% interval.
+
+These intervals describe question-sampling uncertainty conditional on the selected background streams. Variation across the three seeds is recorded separately; three realizations do not characterize every possible passage. Equation~\eqref{eq:primary} is the primary comparison. Intermediate budgets, ARC results, diagnostics, and binning sensitivity are secondary or exploratory comparisons not concrete corroborating evidence.
+
+\subsection{Pilot Execution and Reproducibility}
+The validation pilot contains 40 questions with 16 evaluations per question: one baseline plus five nonzero budgets with three seeds. Its 640 records cover the full paired matrix. The main test-set design has
+\begin{equation}
+(1000+500)(1+5\times3)=24{,}000
+\end{equation}
+evaluations, excluding pilot and development checks. This count defines the workload; it is not a count of completed main-study observations.
+
+The pilot used an NVIDIA A40 with approximately 44.4 GiB usable memory, Python 3.12.3, PyTorch 2.8.0 with CUDA 12.8, and Transformers 4.57.6. A profiler check verifies Flash SDPA across all 36 model layers. Every input is reconstructed before inference and checked against its saved hash and token mapping. Successful evaluations are written as atomic records; each evaluation has at most three attempts, with failures retained. Resuming a run preserves its inputs and rejects changes in scientific code, packages, resource pins, or execution hardware.
+
+The source snapshot, resolved configuration, selection record, background text, label mappings, and per-example scores support reconstruction independently of the original compute session. CPU analysis regenerates tables and figures from saved probabilities and log-probabilities. Primary analysis retains only questions with all planned conditions and seeds, with missing evaluations and excluded questions identified in a completeness report. This avoids comparing different question populations across lengths.
+
+\subsection{Scope and Interpretive Constraints}
+The design evaluates one checkpoint, one confidence signal, one background corpus, and one placement rule. Unknown pretraining overlap, answer-label preferences, fixed choice order, and incidental useful background can affect the observations. The experiment controls choice order across conditions but does not remove answer-position bias. ECE depends on binning and sample size; NLL and Brier changes also reflect properties of the predictive distribution beyond calibration. In particular, the small validation pilot and sparse subject strata limit the precision and generality of its bootstrap comparisons.
+
+\section{Results: Validation Pilot}
+\subsection{The Actual Full Results are Not Computed Yet}
+The following subsections are from an a significantly smaller subsample of both datasets. The following subsections are only to highlight what the results may look like in the final paper.
+\label{sec:results}
+\subsection{Coverage and Reporting Population}
+All results in this section are from the \textbf{validation pilot}; the main test samples are not included. The completeness report identifies 640 expected and 640 saved evaluations, with all 40 questions complete and no complete-question exclusions. Each dataset therefore contributes 20 unique questions, 20 baseline evaluations, and 60 evaluations at each nonzero budget. The three backgrounds per question do not increase the number of independent questions to 60.
+
+Table~\ref{tab:pilot} reports the pilot trajectories. Accuracy and confidence are percentages; ECE and Brier are unscaled, and NLL and raw entropy use natural logarithms. The endpoint intervals in Table~\ref{tab:deltas} use the paired bootstrap defined in Method.
+
+\begin{table*}[t]
+\caption{Observed validation-pilot metrics for 20 unique questions per dataset. Nonzero rows are means of three seed-specific metrics; baseline is evaluated once. Accuracy and confidence are percentages, ECE and Brier are unscaled, and NLL and entropy $H$ are in nats. $H_{\rm norm}$ is entropy divided by the logarithm of the number of choices.}
+\label{tab:pilot}
+\centering\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrrrrr@{}}
+\toprule
+Context & Accuracy (\%) & Confidence (\%) & ECE & NLL & Brier & $H$ & $H_{\rm norm}$ \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{MMLU-Pro validation pilot ($n=20$)}} \\
+0K & 40.0 & 94.5 & 0.589 & 8.548 & 1.160 & 0.147 & 0.064 \\
+2K & 41.7 & 93.4 & 0.539 & 7.699 & 1.068 & 0.160 & 0.070 \\
+4K & 43.3 & 92.2 & 0.505 & 7.506 & 1.037 & 0.190 & 0.083 \\
+8K & 38.3 & 92.4 & 0.548 & 7.832 & 1.111 & 0.180 & 0.078 \\
+16K & 40.0 & 92.9 & 0.535 & 7.752 & 1.106 & 0.185 & 0.080 \\
+32K & 40.0 & 92.2 & 0.522 & 6.396 & 1.076 & 0.191 & 0.083 \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{ARC-Challenge validation pilot ($n=20$)}} \\
+0K & 90.0 & 100.0 & 0.100 & 1.338 & 0.200 & 0.001 & 0.001 \\
+2K & 93.3 & 98.5 & 0.081 & 0.999 & 0.145 & 0.027 & 0.019 \\
+4K & 91.7 & 98.3 & 0.077 & 0.904 & 0.134 & 0.033 & 0.024 \\
+8K & 90.0 & 99.2 & 0.104 & 1.175 & 0.199 & 0.023 & 0.017 \\
+16K & 88.3 & 98.8 & 0.121 & 1.073 & 0.225 & 0.027 & 0.020 \\
+32K & 86.7 & 98.7 & 0.128 & 1.069 & 0.239 & 0.031 & 0.022 \\
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+\subsection{MMLU-Pro Pilot}
+Baseline accuracy was 40.0\%, compared with mean confidence of 94.5\%. Across the nonzero conditions, accuracy ranged from 38.3\% at 8K to 43.3\% at 4K. At 32K it was 40.0\%, while confidence remained high at 92.2\%. Figure~\ref{fig:accuracy} shows the persistent separation between the two quantities.
+
+ECE decreased from 0.589 at baseline to 0.522 at 32K. The paired change was $-0.0675$, with a 95\% interval of $[-0.1302,-0.0020]$. This pilot endpoint is in the opposite direction to the hypothesized deterioration, although the remaining ECE is substantial. The intermediate trajectory is not monotonic: ECE falls to 0.505 at 4K and rises to 0.548 at 8K. NLL decreases from 8.548 to 6.396, and Brier decreases from 1.160 to 1.076 between baseline and 32K. These changes describe improved probability scores in this sample without an endpoint increase in accuracy.
+
+\subsection{ARC-Challenge Pilot}
+Baseline accuracy was 90.0\%, with mean confidence close to 100\%. Accuracy reached 93.3\% at 2K and declined to 86.7\% at 32K; confidence at 32K remained 98.7\%. ECE initially decreased, reaching 0.077 at 4K, before increasing to 0.128 at 32K.
+
+The paired endpoint ECE change was $0.0284$, with a 95\% interval of $[-0.0069,0.0925]$. The point estimate is consistent with greater endpoint error, but the interval includes zero. Brier increased from 0.200 to 0.239 while NLL decreased from 1.338 to 1.069. These measures therefore do not supply a single uniform direction of probability-quality change. Figure~\ref{fig:calibration} shows both datasets' calibration and scoring trajectories.
+
+\begin{table}[t]
+\caption{Pilot 32K-minus-baseline ECE changes. Intervals are paired percentile 95\% bootstrap intervals; ECE is on its original 0--1 scale.}
+\label{tab:deltas}
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Dataset & $\Delta_{\ECE}$ & 95\% interval \\
+\midrule
+MMLU-Pro & $-0.0675$ & $[-0.1302,-0.0020]$ \\
+ARC-Challenge & $0.0284$ & $[-0.0069,0.0925]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{pilot_mmlu_pro_accuracy_confidence.pdf}
+\end{minipage}\hfill
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{pilot_arc_challenge_accuracy_confidence.pdf}
+\end{minipage}
+\caption{Observed validation-pilot accuracy and confidence trajectories, with 20 unique questions per dataset. The panels reproduce the saved pilot analysis; the 0K condition is the no-background baseline.}
+\label{fig:accuracy}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{pilot_mmlu_pro_calibration_metrics.pdf}
+\end{minipage}\hfill
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{pilot_arc_challenge_calibration_metrics.pdf}
+\end{minipage}
+\caption{Observed validation-pilot ECE, NLL, and Brier trajectories. The two benchmarks show different endpoint ECE changes, and NLL and Brier do not always move together. These panels concern the pilot sample rather than the main test sets.}
+\label{fig:calibration}
+\end{figure*}
+
+\subsection{Computational Measurements}
+Summed forward-and-scoring measurements total approximately 22.4 minutes, or about 11.2 minutes per dataset. This excludes resource downloads, prompt preparation, model loading, analysis, and packaging, so it is not an end-to-end elapsed time. Peak CUDA reservation was approximately 14.1 GiB; the minimum recorded device-memory headroom was 66.9\% on the A40. The 32K forwards averaged about 6.9 seconds per question for both datasets. These measurements characterize the pilot execution environment rather than a hardware-independent runtime guarantee.
+
+\section{Discussion}
+\incomplete{Discussion}
+
+\section{Conclusion}
+\incomplete{Conclusion}
+
+\appendices
+\section{Prompt and Scoring Suffix}
+\label{app:prompt}
+The following user-message template retains the same structure at every condition. Bracketed fields denote substitutions, with an empty background at baseline.
+\begin{lstlisting}
+Answer the multiple-choice question using only its choice letter.
+
+Background text:
+[background]
+
+Question:
+[question]
+A. [first choice]
+B. [second choice]
+[remaining choices in dataset order]
+\end{lstlisting}
+The tokenizer applies the chat template with thinking disabled. The returned assistant prefix contains an empty \texttt{<think>} block. Appending \texttt{Answer:} defines the scoring position; each candidate completion is a space followed by a label. Every candidate must append exactly one token to the fully rendered input.
+
+\section{Pinned Resources}
+\label{app:resources}
+The model and tokenizer share a revision. All resource identifiers below refer to immutable snapshots.
+\par\smallskip
+\noindent\textbf{Model/tokenizer:} \texttt{Qwen/Qwen3-4B}.\\
+\path{1cfa9a7208912126459214e8b04321603b3df60c}
+\par\smallskip
+\noindent\textbf{Primary questions:} \texttt{TIGER-Lab/MMLU-Pro}, default configuration; validation for the pilot, test in the main design.\\
+\path{b189ec765aa7ed75c8acfea42df31fdae71f97be}
+\par\smallskip
+\noindent\textbf{Background:} \texttt{Salesforce/wikitext}, \texttt{wikitext-103-raw-v1}, training split.\\
+\path{b08601e04326c79dfdd32d625aee71d232d685c3}
+\par\smallskip
+\noindent\textbf{Secondary questions:} \texttt{allenai/ai2\_arc}, \texttt{ARC-Challenge}; validation for the pilot, test in the main design.\\
+\path{210d026faf9955653af8916fad021475a3f00453}
+\par
+
+\begin{thebibliography}{14}
+\bibitem{guo2017}
+C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger,
+``On calibration of modern neural networks,'' in \emph{Proc. ICML},
+vol. 70, pp. 1321--1330, 2017.
+\url{https://proceedings.mlr.press/v70/guo17a.html}
+
+\bibitem{desai2020}
+S. Desai and G. Durrett, ``Calibration of pre-trained transformers,''
+in \emph{Proc. EMNLP}, pp. 295--302, 2020.
+\url{https://aclanthology.org/2020.emnlp-main.21/}
+
+\bibitem{kadavath2022}
+S. Kadavath et al., ``Language models (mostly) know what they know,''
+\emph{arXiv:2207.05221}, 2022.
+\url{https://arxiv.org/abs/2207.05221}
+
+\bibitem{jiang2021}
+Z. Jiang, J. Araki, H. Ding, and G. Neubig,
+``How can we know when language models know? On the calibration of language models for question answering,''
+\emph{Trans. Assoc. Comput. Linguistics}, vol. 9, pp. 962--977, 2021.
+\url{https://aclanthology.org/2021.tacl-1.57/}
+
+\bibitem{liu2024}
+N. F. Liu, K. Lin, J. Hewitt, A. Paranjape, M. Bevilacqua, F. Petroni,
+and P. Liang, ``Lost in the middle: How language models use long contexts,''
+\emph{Trans. Assoc. Comput. Linguistics}, vol. 12, pp. 157--173, 2024.
+\url{https://aclanthology.org/2024.tacl-1.9/}
+
+\bibitem{shi2023}
+F. Shi, X. Chen, K. Misra, N. Scales, D. Dohan, E. H. Chi,
+N. Sch\"arli, and D. Zhou,
+``Large language models can be easily distracted by irrelevant context,''
+in \emph{Proc. ICML}, vol. 202, pp. 31210--31227, 2023.
+\url{https://proceedings.mlr.press/v202/shi23a.html}
+
+\bibitem{vaicenavicius2019}
+J. Vaicenavicius, D. Widmann, C. Andersson, F. Lindsten, J. Roll,
+and T. Sch\"on, ``Evaluating model calibration in classification,''
+in \emph{Proc. AISTATS}, vol. 89, pp. 3459--3467, 2019.
+\url{https://proceedings.mlr.press/v89/vaicenavicius19a.html}
+
+\bibitem{ovadia2019}
+Y. Ovadia et al., ``Can you trust your model's uncertainty?
+Evaluating predictive uncertainty under dataset shift,''
+in \emph{Advances in Neural Information Processing Systems}, vol. 32, 2019.
+\url{https://arxiv.org/abs/1906.02530}
+
+\bibitem{chhikara2025}
+P. Chhikara, ``Mind the confidence gap: Overconfidence, calibration,
+and distractor effects in large language models,''
+\emph{Transactions on Machine Learning Research}, 2025.
+\url{https://arxiv.org/abs/2502.11028v3}
+
+\bibitem{qwen2025}
+Qwen Team, ``Qwen3 technical report,'' \emph{arXiv:2505.09388}, 2025.
+\url{https://arxiv.org/abs/2505.09388}
+
+\bibitem{qwencard}
+Qwen Team, ``Qwen3-4B model card,'' Hugging Face, pinned revision
+\texttt{1cfa9a7}, accessed Oct. 25, 2026.
+\url{https://huggingface.co/Qwen/Qwen3-4B/blob/1cfa9a7208912126459214e8b04321603b3df60c/README.md}
+
+\bibitem{wang2024}
+Y. Wang et al., ``MMLU-Pro: A more robust and challenging multi-task
+language understanding benchmark,'' \emph{Advances in Neural Information
+Processing Systems}, vol. 37, pp. 95266--95290, 2024.
+\url{https://arxiv.org/abs/2406.01574}
+
+\bibitem{clark2018}
+P. Clark, I. Cowhey, O. Etzioni, T. Khot, A. Sabharwal,
+C. Schoenick, and O. Tafjord,
+``Think you have solved question answering? Try ARC, the AI2 reasoning challenge,''
+\emph{arXiv:1803.05457}, 2018.
+\url{https://arxiv.org/abs/1803.05457}
+
+\bibitem{merity2016}
+S. Merity, C. Xiong, J. Bradbury, and R. Socher,
+``Pointer sentinel mixture models,'' \emph{arXiv:1609.07843}, 2016.
+\url{https://arxiv.org/abs/1609.07843}
+\end{thebibliography}
+\end{document}
