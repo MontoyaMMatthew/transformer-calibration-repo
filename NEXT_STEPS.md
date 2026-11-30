@@ -1,5 +1,19 @@
 # Next steps
 
+November 7 update: the A40 pilot's saved results are complete (640/640
+evaluations, 40/40 questions). Full-study test-split support and
+`config/full_study.json` are implemented. Follow [full-study setup](docs/FULL_STUDY.md)
+to freeze the final source, prepare fresh inputs, and explicitly launch the full
+study. Email is optional. The earlier setup checklist below is historical;
+its references to an unstarted pilot no longer describe the saved results.
+
+RunPod update, October 18: the checkout is on `dev`, the A40 environment and
+pinned resources are prepared on `/workspace`, and separate 32K runtime/recovery
+validation passed. The scientific pilot runner, CPU metrics/figures and batch
+screening tools are implemented but the pilot remains unstarted, pending owner
+review and commit. Follow [current A40 pilot instructions](docs/RUNPOD_PILOT.md)
+for this Pod; the Azure completion records below remain historical.
+
 Implement the Azure DSVM workflow defined in [docs/RESOURCE_DEFINITION.md](docs/RESOURCE_DEFINITION.md): develop on a CPU VM, retain the same installation and managed disk, and resize to one A100 for GPU validation and experiments. Thinking mode stays disabled throughout.
 
 Status: the existing DSVM has been deployed. Step 001 CPU environment setup, persistent caches, online/offline inference, dependency recreation, shutdown confirmation, and the independent Mac backup are complete. Azure metadata confirms `Standard_NC24ads_A100_v4` and the same managed disk/image; direct `nvidia-smi` confirms one A100 80 GB and driver 535.230.02. On October 4, 2026, BF16 scoring passed for both validation questions across all six contexts through 32K, SDPA flash attention was verified in all 36 layers, and forced-kill recovery passed. See [Step 002](docs/next_steps/STEP_002.md). No new deployment is required. See [ENVIRONMENT.md](docs/ENVIRONMENT.md) and [STEP_001.md](docs/next_steps/STEP_001.md). The quota observations below are historical September 24 records, not current allocation limits.
@@ -80,6 +94,8 @@ Completion criterion: the full context range works on the intended A100 with the
 
 ## 7. Run experiments and control spending
 
+- [ ] Use the accepted `Background text:` prompt heading for the scientific pilot and main study; revalidate token budgets and label scoring. Preserve earlier runtime-validation records with their original wording.
+- [ ] During the pilot, assess batches 1, 2, and 4 with repeated 32K examples from both datasets. Retain at least 25% observed device-memory headroom, avoid a deliberate out-of-memory search, and verify scoring against batch one. See `docs/EXPERIMENT_PLAN.md` for the conservative screening policy. Do not start GPU work until the owner initiates the pilot.
 - [ ] Finalize sample sizes, subject sampling, distractor repetitions and placement, metric conventions, and uncertainty estimates.
 - [ ] Use pilot throughput to revise the provisional 100-GPU-hour allocation and budget. Include paid GPU time spent loading models and debugging.
 - [ ] Adjust auto-shutdown to fit each experiment window. Keep automatic progress saving enabled.
