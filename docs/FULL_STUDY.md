@@ -1,9 +1,9 @@
 # Full-study configuration and launch
 
-`config/full_study.json` defines the main held-out experiment. It shares the
-existing runner, prompt construction, scoring, analysis, and durable resume
-mechanism with the pilot. No main-study GPU inference was started while adding
-this configuration.
+`config/full_study.json` defines the held-out experiment. The reference run
+`full-study-a40-v1` completed all 24,000 evaluations and produced paired
+results for all 1,500 questions. For setup, the one-command workflow, and
+notebooks, see the [reproduction guide](../README.md).
 
 | Setting | Full study |
 | --- | --- |
@@ -29,13 +29,13 @@ prefixes across nonzero lengths. No question or choice is truncated.
 
 ## Profile validation
 
-The runner supports two explicit profiles:
+The runner supports these profiles:
 
 - `config/pilot.json`: validation splits and a pilot purpose label.
 - `config/full_study.json`: test splits and a full-study purpose label.
+- `config/smoke.json`: four validation-split evaluations for a pipeline check.
 
-Switching only the split while retaining the other profile's purpose is rejected.
-Both profiles retain checks on the scientific settings. Sample counts,
+Each profile validates its split, purpose, and scientific settings. Sample counts,
 selection seed, batch size, and hardware requirements can be configured, with
 positive integer sample counts and supported batch sizes required. Larger
 batches still require an accepted benchmark tied to the exact new run,
@@ -85,28 +85,33 @@ profile rejection, sampling, test-split loading, and the paired condition matrix
 
 ## Start or resume (GPU work)
 
-Only when ready to start the experiment:
+Run inference, analysis, and archive verification in one invocation:
 
 ```bash
-scripts/runpod -m src.run_experiments --resume artifacts/runs/full-study-a40-v1
+scripts/runpod -m src.run_experiments --resume artifacts/runs/full-study-a40-v1 \
+  --analysis-output artifacts/analyses/full-study-a40-v1-analysis \
+  --archive artifacts/backups/full-study-a40-v1.tar.gz
 ```
 
-Use the same command after an interruption. Successful evaluations are saved
-atomically and skipped on resume. Keep the execution host running and use a
-persistent terminal session. Based on the saved batch-one A40 pilot, allow
-approximately 16–20 hours for inference; preparation, analysis, and backups
-are additional. This is a provisional estimate, not a completion guarantee.
+Use the same command after an interruption during inference. Choose fresh
+output paths if analysis or packaging had already created them. Successful
+evaluations are saved atomically and skipped on resume. Keep the execution host running and use a
+persistent terminal session. The completed batch-one A40 run recorded 17 hours
+56 minutes of inference-loop wall time and a conservative peak device use of
+14.72 GiB. Allow roughly a day on a comparable host for the entire workflow.
+The run reports its measured wall time in `execution-summary.json`; each
+saved record includes its device-memory measurements.
 
-## Analyze and package
+## Run analysis and packaging separately
 
-After inference completes:
+Use these commands after running inference on its own, or to regenerate outputs:
 
 ```bash
 scripts/runpod -m src.analyze_results --run artifacts/runs/full-study-a40-v1 \
-  --config config/analysis.json --output artifacts/analyses/full-study-a40-v1
+  --config config/analysis.json --output artifacts/analyses/full-study-a40-v1-analysis
 
 scripts/runpod scripts/package_run.py \
-  --include artifacts/runs/full-study-a40-v1 artifacts/analyses/full-study-a40-v1 \
+  --include artifacts/runs/full-study-a40-v1 artifacts/analyses/full-study-a40-v1-analysis \
   --output artifacts/backups/full-study-a40-v1.tar.gz
 ```
 

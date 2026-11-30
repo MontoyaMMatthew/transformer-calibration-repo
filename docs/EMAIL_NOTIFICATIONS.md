@@ -20,16 +20,16 @@ none of the `TC_EMAIL_*` or `TC_SMTP_*` entries is required.
 ## Optional Gmail setup
 
 Only if opting into email, add the email settings from `.env.example` to the
-ignored `.env` file on the **machine running the experiment**. This checkout's `.env` has Gmail
-settings prepared, with delivery disabled and the password empty.
+ignored `.env` file on the **machine running the experiment**. The example includes
+Gmail settings with delivery disabled and the password empty.
 
 1. Enable Google 2-Step Verification and create an app password:
    [Google's app-password instructions](https://support.google.com/accounts/answer/185833).
    App passwords may be unavailable for some account configurations.
-2. Set `TC_SMTP_PASSWORD` in `.env` to that app password (without the display
-   spaces), and set `TC_EMAIL_ENABLED=1`. Use an app password, rather than your
-   normal Google account password. If sending from another Gmail account,
-   change both `TC_EMAIL_FROM` and `TC_SMTP_USERNAME` to that address.
+2. In `.env`, set `TC_EMAIL_TO` to your recipient address and set both
+   `TC_EMAIL_FROM` and `TC_SMTP_USERNAME` to your sending Gmail address.
+   Set `TC_SMTP_PASSWORD` to the app password without display spaces, and
+   set `TC_EMAIL_ENABLED=1`.
 3. Run the delivery check from the repository root:
 
    ```bash
@@ -40,7 +40,8 @@ settings prepared, with delivery disabled and the password empty.
    means the SMTP server accepted it; check your inbox/spam folder to confirm
    receipt. The command exits unsuccessfully if disabled or delivery fails.
 
-`scripts/runpod` automatically exports `.env`. For another Python launcher,
+`scripts/runpod` automatically exports `.env`. An explicit `TC_EMAIL_ENABLED`
+in the calling environment takes precedence over the file. For another Python launcher,
 export the same variables first (`set -a; source .env; set +a`). Configure the
 ignored environment separately on RunPod/Azure; Git does not transfer it.
 Keep `.env` private and outside research bundles.
@@ -59,35 +60,49 @@ configuration, saved source snapshots, notification state, or email bodies.
 - Completing preparation: one combined “questions ready; starting calibration”
   message. With `--prepare-only`, the message instead says inference has not
   started and a separate resume command is needed.
-- Starting/resuming calibration: saved progress and model-loading/GPU-check phase.
-  An already completed resume sends no start message.
-- Reaching 25%, 50%, 75%, and 100% of questions: saved evaluation count,
-  completed question count, current seed/context, elapsed invocation time, and
-  estimated remaining scoring time. At 100%, the email says calibration
-  finished and is ready for the separately invoked analysis command.
+- Starting/resuming inference: saved progress and the upcoming model load.
+  A resume with all results already saved skips this message.
+- Reaching 25%, 50%, or 75% of planned inference evaluations: saved evaluation
+  count, fully completed question count, last saved seed and context, elapsed
+  time, and estimated remaining scoring time. After 15 minutes without a
+  progress email, the next scoring checkpoint sends a progress update.
 - Reaching an explicit `--max-new-records` limit: saved progress and resume guidance.
-- Starting and completing separately invoked analysis or packaging: phase and
-  output locations. These commands are not launched automatically.
+- Finishing the invocation: “Inference finished” for inference alone, or
+  “Run finished” after the requested analysis and optional archive verification.
+  Standalone analysis and packaging commands continue to send their own phase updates.
 - An exception or Ctrl-C during an observed phase: phase, known progress,
   error class, saved result location, and recovery guidance. Consult the local
   traceback/log for the error details. This process cannot send after SIGKILL,
   power loss, or loss of the host; external host monitoring is separate.
 
-No email is sent for each individual question, seed, context change, or retry.
-A normal combined preparation/calibration invocation sends six messages:
-preparation start, calibration start, and four milestones. Batches that cross
-multiple milestones send a single email listing all crossed thresholds.
-Preparation-only and a later resume add a separate transition message.
+Batches that cross multiple milestones send one email listing all crossed
+thresholds. The final scoring batch is covered by the completion email after
+all requested phases finish.
+
+## One completion email for the full run
+
+Use `--analysis-output` and `--archive` with the same runner invocation:
+
+```bash
+scripts/runpod -m src.run_experiments --config config/smoke.json \
+  --run-dir artifacts/runs/smoke-demo \
+  --analysis-output artifacts/analyses/smoke-demo-analysis \
+  --archive artifacts/backups/smoke-demo.tar.gz
+```
+
+The command runs inference, analyzes the saved records, and verifies the archive
+and checksums before sending “Run finished.” After interrupted inference, use
+`--resume artifacts/runs/smoke-demo` in place of `--config` and `--run-dir`.
+If analysis or packaging had already created outputs, choose fresh output
+paths. The same flags work with a prepared pilot or full study.
 
 ## Dynamic progress, estimates, and resume
 
 All calibration counts come from the actual saved plan. There are no fixed
 question totals, evaluation totals, seed values, or context lengths in the
-notification calculation. A question counts only when every evaluation ID
-planned for it has a validated result saved to disk. Milestone thresholds are
-`ceil(total_questions * percent / 100)`. A tiny run can cross several thresholds
-at once. Existing context-length batching is preserved, so completed-question
-milestones can be concentrated late in a run.
+notification calculation. Each validated evaluation contributes to progress
+as soon as its result is saved. An email also reports questions whose entire
+planned set of results is saved. Context-length batching is preserved.
 
 Preparation and analysis estimates scale earlier local phase durations by
 question count and by evaluation count × bootstrap resamples, respectively.

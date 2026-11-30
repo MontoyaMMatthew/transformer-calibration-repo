@@ -1,4 +1,4 @@
-"""Prepare on CPU, explicitly execute on GPU, or resume an immutable pilot or full study."""
+"""Prepare, score, and optionally analyze and package a calibration run."""
 
 import argparse
 import logging
@@ -25,6 +25,8 @@ def validate_config(config):
     if not isinstance(split, str) or split not in profiles:
         raise ValueError("Use validation for a pilot or test for a full study")
     expected = read(ROOT / "config" / profiles[split])
+    if split == "validation" and config.get("purpose") != expected["purpose"]:
+        expected = read(ROOT / "config/smoke.json")
     if set(config) != set(expected):
         raise ValueError("Unsupported or missing experiment configuration keys")
     mutable = {"sample_counts", "selection_seed", "batch_size", "minimum_vram_gib"}
@@ -35,8 +37,6 @@ def validate_config(config):
                 "attention": "sdpa", "sdpa_backend": "FLASH_ATTENTION", "enable_thinking": False,
                 "use_cache": False, "quantization": False, "logits_to_keep": 1,
                 "reserved_answer_tokens": 1, "prompt_heading": HEADING,
-                "context_budgets": [0, 2048, 4096, 8192, 16384, 32768],
-                "distractor_seeds": [11, 22, 33],
                 "max_attempts": 3}
     if any(config[key] != value for key, value in required.items()):
         raise ValueError("Scientific settings differ from the supported experiment protocol")
@@ -67,7 +67,7 @@ def prepare_run(run, config, paths):
     first_question = min(questions)
     for case in plan:
         prompt = reconstruct(tokenizer, case, questions, streams)
-        if case["context_budget"] in [0, 32768] and case["question_key"] == first_question:
+        if case["context_budget"] in (0, config["context_budgets"][-1]) and case["question_key"] == first_question:
             audit = run / "audit_prompts" / f"{case['evaluation_id']}.txt"
             audit.parent.mkdir(parents=True, exist_ok=True)
             audit.write_text(prompt)
@@ -119,7 +119,7 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
         notifications.begin(plan, records, resumed=notifications.phase != "preparing questions")
     if not pending:
         print(f"All {len(plan)} evaluations already saved; no model loaded", flush=True)
-        return
+        return True
     if notifications:
         notifications.phase = "loading model and checking GPU"
     scorer = Scorer(resources["model"]["snapshot_path"], tokenizer, config)
@@ -133,7 +133,7 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
         for case in pending:
             buckets[(case["context_budget"], case["input_tokens"])].append(case)
         if notifications:
-            notifications.phase = "calibration"
+            notifications.phase = "inference"
         newly_saved, stopped_early = 0, False
         start = time.perf_counter()
         for bucket in buckets.values():
@@ -165,10 +165,6 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
                             newly_saved += 1
                             log.info("saved %s (%s/%s)", case["evaluation_id"], len(records), len(plan))
                         print(f"Saved {len(records)}/{len(plan)}; {active[0]['context_budget']} tokens", flush=True)
-                        if notifications:
-                            notifications.update({c["evaluation_id"]: records[c["evaluation_id"]] for c in active})
-                        if notifications and len(records) < len(plan):
-                            notifications.checkpoint({}, active[-1])
                         break
                     except Exception as error:
                         for c in active:
@@ -179,6 +175,10 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
                         if isinstance(error, (MemoryError, ValueError)) or "out of memory" in str(error).lower():
                             raise
                         log.exception("Batch failed; retrying unchanged pending inputs")
+                if notifications:
+                    saved_batch = {c["evaluation_id"]: records[c["evaluation_id"]]
+                                   for c in batch if c["evaluation_id"] in records}
+                    notifications.checkpoint(saved_batch, next(reversed(saved_batch.values()), None))
                 if pause_after and newly_saved >= pause_after:
                     save(run / "interruption-ready.json", {"saved": newly_saved})
                     while True:  # Internal recovery-test hook; parent kills this process.
@@ -194,12 +194,11 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
             "status": "complete" if len(records) == len(plan) else "incomplete",
             "model_load_seconds": scorer.load_seconds, "execution_wall_seconds": time.perf_counter() - start,
             "hardware": gpu})
-        if notifications:
-            notifications.checkpoint({})
         if notifications and stopped_early and len(records) < len(plan):
             notifications.stopped_early()
         if len(records) < len(plan) and not stopped_early:
             raise RuntimeError("Experiment incomplete; inspect attempts and completeness before analysis")
+        return len(records) == len(plan)
 
 
 def main():
@@ -212,6 +211,8 @@ def main():
     parser.add_argument("--max-new-records", type=int)
     parser.add_argument("--pause-after", type=int, default=0, help=argparse.SUPPRESS)
     parser.add_argument("--benchmark-report", type=Path)
+    parser.add_argument("--analysis-output", type=Path, help="Analyze after all inference results are saved")
+    parser.add_argument("--archive", type=Path, help="Package the run and analysis after both finish")
     args = parser.parse_args()
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["HF_DATASETS_OFFLINE"] = "1"
@@ -220,7 +221,20 @@ def main():
         parser.error("--config requires --run-dir")
     if args.resume and (args.run_dir or args.prepare_only):
         parser.error("--resume cannot be combined with --run-dir or --prepare-only")
+    if args.analysis_output and (args.prepare_only or args.max_new_records is not None):
+        parser.error("--analysis-output requires a complete inference run")
+    if args.archive and not args.analysis_output:
+        parser.error("--archive requires --analysis-output")
     run = persistent_path(args.resume or args.run_dir)
+    analysis_output = persistent_path(args.analysis_output) if args.analysis_output else None
+    archive = persistent_path(args.archive) if args.archive else None
+    for output in (analysis_output, archive):
+        if output is not None and (output.exists() or output.is_relative_to(run) or run.is_relative_to(output)):
+            parser.error(f"Choose a fresh output path outside the run directory: {output}")
+    if archive and (archive.is_relative_to(analysis_output) or analysis_output.is_relative_to(archive)):
+        parser.error("--archive and --analysis-output require separate paths")
+    if archive and run.name == analysis_output.name:
+        parser.error("Use distinct directory names for the run and analysis when packaging")
     notifications = Notifications(run)
     with writer_lock(run), notifications.watch():
         if args.config:
@@ -231,7 +245,17 @@ def main():
         if not args.prepare_only:
             if args.resume:
                 notifications.phase = "validating saved calibration run"
-            execute(run, args.max_new_records, args.pause_after, args.benchmark_report, notifications)
+            complete = execute(run, args.max_new_records, args.pause_after, args.benchmark_report, notifications)
+            if complete:
+                if analysis_output:
+                    from src.analyze_results import analyze
+                    notifications.phase = "analysis"
+                    analyze(run, analysis_output, read(ROOT / "config/analysis.json"))
+                if archive:
+                    from scripts.package_run import package
+                    notifications.phase = "packaging"
+                    package(argparse.Namespace(include=[run, analysis_output], output=archive))
+                notifications.finished(analysis_output, archive)
 
 
 if __name__ == "__main__":

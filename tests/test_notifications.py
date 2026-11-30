@@ -30,23 +30,24 @@ def records_for(plan, questions):
 
 @pytest.mark.parametrize("count", [1, 3, 7, 40, 101, 1500])
 def test_dynamic_milestones_and_resume(tmp_path, delivered, count):
-    plan = plan_for(count)
+    plan = sorted(plan_for(count), key=lambda case: case["context_budget"])
     notifier = Notifications(tmp_path)
     notifier.begin(plan, {})
-    for p in (25, 50, 75, 100):
-        import math
-        n = math.ceil(count * p / 100)
-        notifier.checkpoint(records_for(plan, {f"q{q}" for q in range(n)}), plan[-1])
+    for case in plan:
+        notifier.checkpoint({case["evaluation_id"]: case}, case)
+    notifier.finished()
     assert len(notifier.complete) == count
     assert len(notifier.seen) == len(plan)
-    assert {f"milestone:{p}" for p in (25, 50, 75, 100)} <= notifier.sent
+    assert {f"inference:{p}" for p in (25, 50, 75)
+            if 100 * (len(plan) - 1) >= p * len(plan)} <= notifier.sent
     assert len(delivered) <= 5  # initial transition plus at most four emails
     assert f"{count}/{count}" in delivered[-1][1]
     assert f"{len(plan)}/{len(plan)}" in delivered[-1][1]
-    assert "100%" in delivered[-1][0]
+    assert "Inference finished" in delivered[-1][0]
     before = len(delivered)
     resumed = Notifications(tmp_path)
     resumed.begin(plan, records_for(plan, {f"q{q}" for q in range(count)}), resumed=True)
+    resumed.finished()
     assert len(delivered) == before
 
 
@@ -54,14 +55,14 @@ def test_partial_question_not_complete_and_coalescing(tmp_path, delivered):
     plan = plan_for(4)
     notifier = Notifications(tmp_path)
     notifier.begin(plan, {})
-    partial = next(c for c in plan if c["question_key"] == "q2")
-    notifier.checkpoint({partial["evaluation_id"]: partial})
+    partial = [c for c in plan if c["question_key"] == "q2"][:2]
+    notifier.checkpoint({c["evaluation_id"]: c for c in partial})
     assert not notifier.complete
-    assert len(delivered) == 1
+    assert "25%" in delivered[-1][1]
+    assert "Completed questions: 0/4" in delivered[-1][1]
     notifier.checkpoint(records_for(plan, {"q0", "q1", "q2"}))
-    assert len(delivered) == 2
-    assert "75%" in delivered[-1][0]
-    assert "25%, 50%, 75%" in delivered[-1][1]
+    assert len(delivered) == 3
+    assert "50%, 75%" in delivered[-1][1]
     resumed = Notifications(tmp_path)
     resumed.begin(plan, records_for(plan, {"q0", "q1", "q2"}), resumed=True)
     assert "Resuming" in delivered[-1][0]
@@ -69,7 +70,25 @@ def test_partial_question_not_complete_and_coalescing(tmp_path, delivered):
     resumed.checkpoint(records_for(plan, {"q0", "q1", "q2"}))
     assert len(delivered) == before
     resumed.checkpoint(records_for(plan, {"q0", "q1", "q2", "q3"}))
-    assert "100%" in delivered[-1][0]
+    assert len(delivered) == before
+    resumed.finished()
+    assert "Inference finished" in delivered[-1][0]
+
+
+def test_time_based_inference_update_between_milestones(tmp_path, delivered, monkeypatch):
+    plan = plan_for(40)
+    notifier = Notifications(tmp_path)
+    notifier.begin(plan, {})
+    start = notifier.last_inference_update
+    case = plan[0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: start + module.INFERENCE_UPDATE_SECONDS - 1)
+    notifier.checkpoint({case["evaluation_id"]: case}, case)
+    assert len(delivered) == 1
+    monkeypatch.setattr(module.time, "monotonic", lambda: start + module.INFERENCE_UPDATE_SECONDS)
+    notifier.checkpoint({}, case)
+    notifier.checkpoint({}, case)
+    assert len(delivered) == 2
+    assert f"1/{len(plan)} evaluations saved" in delivered[-1][0]
 
 
 def test_failure_is_not_marked_sent_and_retried_on_resume(tmp_path, monkeypatch, delivered):
@@ -78,13 +97,16 @@ def test_failure_is_not_marked_sent_and_retried_on_resume(tmp_path, monkeypatch,
     notifier = Notifications(tmp_path)
     notifier.begin(plan, {})
     notifier.checkpoint(records_for(plan, {"q0"}))
+    notifier.finished()
     assert not notifier.sent
     assert not notifier.path.exists()
     messages = []
     monkeypatch.setattr(module, "send_email", lambda *args: messages.append(args) or True)
-    Notifications(tmp_path).begin(plan, records_for(plan, {"q0"}), resumed=True)
+    resumed = Notifications(tmp_path)
+    resumed.begin(plan, records_for(plan, {"q0"}), resumed=True)
+    resumed.finished()
     assert len(messages) == 1
-    assert "100%" in messages[0][0]
+    assert "Inference finished" in messages[0][0]
 
 
 def test_eta_requires_timings_for_remaining_context_lengths(tmp_path, delivered):
@@ -174,14 +196,20 @@ def test_preparation_estimate_uses_previous_timing(tmp_path, delivered, monkeypa
     assert "provisional" in delivered[-1][1]
 
 
-def test_prepare_and_execute_cli_hooks(tmp_path, delivered, monkeypatch):
+@pytest.mark.parametrize("packaging_fails", [False, True])
+def test_combined_cli_finishes_after_packaging(tmp_path, delivered, monkeypatch, packaging_fails):
     from src import run_experiments as runner
+    from src import analyze_results
+    from scripts import package_run
     from scripts.setup_common import write_json
     run = tmp_path / "run"
+    output = tmp_path / "analysis"
+    archive = tmp_path / "archive.tar.gz"
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"sample_counts": {"a": 3}, "distractor_seeds": [17],
                                   "context_budgets": [0, 99]}))
-    monkeypatch.setattr("sys.argv", ["runner", "--config", str(config), "--run-dir", str(run)])
+    monkeypatch.setattr("sys.argv", ["runner", "--config", str(config), "--run-dir", str(run),
+                                     "--analysis-output", str(output), "--archive", str(archive)])
     monkeypatch.setattr(runner, "configure_paths", lambda: {})
     monkeypatch.setattr(runner, "persistent_path", lambda p: p)
     from contextlib import nullcontext
@@ -191,13 +219,39 @@ def test_prepare_and_execute_cli_hooks(tmp_path, delivered, monkeypatch):
     def execute(run, limit, pause, benchmark, notifications):
         plan = plan_for(3)
         notifications.begin(plan, {})
+        notifications.checkpoint(records_for(plan, {"q2"}), plan[-1])
         notifications.checkpoint(records_for(plan, {"q0", "q1", "q2"}), plan[-1])
+        return True
+
+    def analyze(run_dir, analysis_dir, settings):
+        assert run_dir == run
+        assert "Inference progress" in delivered[-1][0]
+        analysis_dir.mkdir()
+
+    def package(args):
+        assert args.include == [run, output]
+        assert output.is_dir()
+        assert "Inference progress" in delivered[-1][0]
+        if packaging_fails:
+            raise OSError("archive failed")
+        args.output.touch()
+
     monkeypatch.setattr(runner, "execute", execute)
+    monkeypatch.setattr(analyze_results, "analyze", analyze)
+    monkeypatch.setattr(package_run, "package", package)
+    if packaging_fails:
+        with pytest.raises(OSError, match="archive failed"):
+            runner.main()
+        assert "Stopped during packaging" in delivered[-1][0]
+        assert all("Run finished" not in subject for subject, _ in delivered)
+        return
     runner.main()
-    assert len(delivered) == 3  # preparing, starting, coalesced milestones
+    assert len(delivered) == 4
     assert "Preparing" in delivered[0][0]
-    assert "starting calibration" in delivered[1][0]
-    assert "100%" in delivered[2][0]
+    assert "starting inference" in delivered[1][0]
+    assert "Run finished" in delivered[3][0]
+    assert str(archive) in delivered[3][1]
+    assert archive.is_file()
 
 
 def test_analysis_cli_keeps_notification_state_outside_output(tmp_path, delivered, monkeypatch):

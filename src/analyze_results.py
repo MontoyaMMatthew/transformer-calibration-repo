@@ -47,6 +47,8 @@ def completeness(plan, records, questions):
 
 def analyze(run, output, settings):
     manifest, config, plan = load_run(run)
+    if config["purpose"].startswith("smoke test;"):
+        settings = {**settings, "primary_comparison": "Pipeline check at baseline and 2048 tokens"}
     records = load_records(run, plan, manifest["identity"])
     questions = read(run / "questions.json")
     output = persistent_path(output)
@@ -136,8 +138,7 @@ def analyze(run, output, settings):
             summary.append(row)
             deltas.append(delta)
         print(f"Analyzed {dataset}: {len(ids)} complete questions", flush=True)
-    main_counts = (config["sample_counts"] if config["question_split"] == "test"
-                   else read(ROOT / "config/full_study.json")["sample_counts"])
+    main_config = config if config["question_split"] == "test" else read(ROOT / "config/full_study.json")
     # Timing/memory includes every saved observation, including incomplete-question data.
     for dataset in config["sample_counts"]:
         for budget in config["context_budgets"]:
@@ -149,7 +150,7 @@ def analyze(run, output, settings):
                                "questions_per_second": 1 / mean_seconds,
                                "max_peak_reserved_bytes": max(r["peak_reserved_bytes"] for r in rows),
                                "min_headroom_fraction": min(r["minimum_headroom_fraction"] for r in rows),
-                               "estimated_main_forward_hours": mean_seconds * main_counts[dataset] * (1 if budget == 0 else len(config["distractor_seeds"])) / 3600})
+                               "estimated_main_forward_hours": mean_seconds * main_config["sample_counts"][dataset] * (1 if budget == 0 else len(main_config["distractor_seeds"])) / 3600})
     for name, rows in [("metrics_by_seed", all_seed), ("metrics_summary", summary),
                        ("baseline_deltas", deltas), ("diagnostics", diagnostics),
                        ("calibration_bins", bins_rows), ("timing_memory", timing)]:

@@ -197,8 +197,8 @@ def test_runner_resume_skips_success_and_rejects_changed_code(synthetic_run, mon
     from src.notifications import Notifications
     emails = []
     monkeypatch.setattr("src.notifications.send_email", lambda *args: emails.append(args) or True)
-    run_experiments.execute(synthetic_run, notifications=Notifications(synthetic_run))
-    assert "100%" in emails[-1][0]
+    assert run_experiments.execute(synthetic_run, notifications=Notifications(synthetic_run))
+    assert "Resuming inference" in emails[-1][0]
     assert read(synthetic_run / "execution-summary.json")["status"] == "complete"
     assert seen == [missing["evaluation_id"]]
     assert all((synthetic_run / "records" / name).read_bytes() == contents for name, contents in before.items())
