@@ -3,7 +3,11 @@
 set -euo pipefail
 REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
+email_enabled_override="${TC_EMAIL_ENABLED-}"
 set -a
 source "$REPO_DIR/.env"
 set +a
+if [[ -n "$email_enabled_override" ]]; then
+    export TC_EMAIL_ENABLED="$email_enabled_override"
+fi
 exec "$REPO_DIR/.venv/bin/python" "$@"

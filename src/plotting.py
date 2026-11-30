@@ -6,6 +6,8 @@ import numpy as np
 def study_label(purpose):
     if "synthetic" in purpose.lower():
         return "synthetic validation"
+    if purpose.startswith("smoke test;"):
+        return "smoke test"
     return "full study" if purpose.startswith("full study;") else "pilot"
 
 
@@ -56,8 +58,10 @@ def plot(output, summary, deltas, bins_rows, timing, purpose, completeness):
             ax.axhline(0, color="black", linewidth=0.6)
             ax.set_title(f"Δ {metric} from 0K")
         finish(fig, dataset, "baseline_deltas")
-        fig, axes = plt.subplots(2, 3, figsize=(12, 7))
-        for col, budget in enumerate([0, 8192, 32768]):
+        budgets = [0, 8192, 32768] if any(r["context_budget"] == 32768 for r in rows) else [
+            r["context_budget"] for r in rows]
+        fig, axes = plt.subplots(2, len(budgets), figsize=(4 * len(budgets), 7), squeeze=False)
+        for col, budget in enumerate(budgets):
             rows_b = [r for r in bins_rows if r["dataset"] == dataset and
                       r["context_budget"] == budget and r["ece_bins"] == 10]
             for seed in sorted({str(r["seed"]) for r in rows_b}):

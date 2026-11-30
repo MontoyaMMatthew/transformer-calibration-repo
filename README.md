@@ -1,118 +1,122 @@
-# Transformer calibration
+# Reproduce the Qwen3-4B calibration study
 
-Azure infrastructure for Qwen3-4B inference experiments. One Ubuntu Data Science Virtual Machine (DSVM) runs on **E8s_v5 for development** and resizes to **NC24ads_A100_v4 for experiments**, keeping its OS disk, Python environment, model cache, and results.
+The full study uses 1,000 MMLU-Pro and 500 ARC-Challenge questions from the held-out test splits. Each question is scored once without background text and at five context lengths through 32,768 tokens with three distractor seeds. The run produces **24,000 evaluations at batch size 1**, paired calibration metrics and confidence intervals, figures, and a checksummed archive. [Study configuration and protocol](docs/FULL_STUDY.md)
 
-For the course pilot, see the [quickstart notebook](notebooks/pilot_pipeline_walkthrough.ipynb), including complete RunPod and alternative Linux VM/Colab commands and embedded results. The runner accepts compatible NVIDIA GPUs by capability, requires 16.2 GiB usable VRAM at startup (the pilot's conservative peak plus 10%), and uses an explicitly configured storage root. Extracted source ZIPs do not require Git. For the recorded Azure CPU development / RunPod GPU workflow, see [RunPod decisions](docs/RUNPOD_WORKFLOW.md) and the [historical A40 setup record](docs/RUNPOD_PILOT.md).
+## Compute and runtime
 
-For the 1,500-question, 24,000-evaluation test-split experiment, see [full-study configuration and launch](docs/FULL_STUDY.md).
+- **GPU.** Use one visible NVIDIA CUDA GPU with native BF16, PyTorch Flash SDPA, and at least **16.2 GiB of usable VRAM**. The completed A40 run peaked at **14.12 GiB reserved by PyTorch** and **14.72 GiB of conservative total device use**, including memory outside the PyTorch allocator. The runner's 16.2 GiB startup requirement adds about 10% headroom to that total. The 48 GB A40 is the measured reference.
+- **Time.** The completed A40 inference loop took **17 hours 56 minutes**, including prompt reconstruction and saving results during inference. Allow **roughly a day** for the full pipeline on a comparable host, including setup, CPU preparation, analysis, and packaging. First-time downloads and host speed affect the total.
+- **Storage.** Put the checkout on persistent storage with at least 30 GiB free as a planning allowance. The model, datasets, and prepared cache used about 9.4 GiB on the reference checkout. The compressed full-study archive was about 359 MiB, with the raw run and plots also saved separately.
 
-Email notifications are **disabled by default**. Instructors can run the experiments without email credentials or an email account; leave `TC_EMAIL_ENABLED` unset or set to `0`. To opt in, see [email notification setup](docs/EMAIL_NOTIFICATIONS.md).
+## Set up the environment and resources
 
-Defaults: South Central US, 256 GiB Standard SSD LRS, a static public IP, key-only SSH restricted to your address, and daily shutdown at 23:00 Denver time. The pinned image is `microsoft-dsvm:ubuntu-2204:2204-gen2:25.06.18`; Azure's South Central US catalog verified it as x64, Generation 2, with no Marketplace purchase plan on September 24, 2026. Actual CPU/GPU quota, allocation, and GPU runtime compatibility still need verification in your personal subscription.
+Choose one of the two environment setups below. Both use the same resource download and full-study commands.
 
-The DSVM supplies the NVIDIA/CUDA software stack. Create your own project venv for PyTorch, Transformers, and experiment dependencies. There is no separate driver installer or Azure Machine Learning workspace in this configuration.
+### Runpod
 
-## Repository-local Azure configuration
+1. Start a GPU Pod with the **Runpod PyTorch 2.8.0** template and persistent storage mounted at `/workspace`. The reference environment used Python 3.12 and PyTorch 2.8.0+cu128. The matching image is `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404`. [Runpod PyTorch templates](https://github.com/runpod/runpod-plugins-official/blob/main/plugins/runpod/skills/runpod-templates/reference/pytorch.md) · [Persistent network volumes](https://docs.runpod.io/storage/network-volumes)
+2. Extract the entire submitted project under `/workspace`, preserving the `config/`, `scripts/`, `src/`, and `notebooks/` directories. Open a **Bash terminal on that GPU machine**. Use the repository root, the directory containing this README. Adjust the first path below to match where you extracted the project.
+3. Create the project environment.
 
-Requires Azure CLI, Terraform >= 1.9, Python 3, and an SSH key. Run the following from the repository root:
+~~~bash
+cd /workspace/transformer-calibration/transformer-calibration-repo
+export TRANSFORMER_CALIBRATION_PERSISTENT_ROOT=/workspace
 
-```sh
-cp -n VirtualMachine/terraform/personal.auto.tfvars.json.example VirtualMachine/terraform/personal.auto.tfvars.json
-```
+bash scripts/setup_runpod.sh
+~~~
 
-Edit `VirtualMachine/terraform/personal.auto.tfvars.json`:
+### Linux NVIDIA GPU host without Runpod
 
-- `subscription_id`: your new personal paid subscription ID.
-- `allowed_ssh_source`: your public IPv4 address with `/32`.
-- `ssh_public_key_path`: an existing public key path. To create a new key, run `ssh-keygen -t ed25519 -f ~/.ssh/transformer_calibration -C transformer-calibration` without overwriting an existing key.
-- `vm_size`: keep `Standard_E8s_v5` initially.
+Use a 64-bit x86 Linux workstation or server with Python 3.12, its `venv` module, and an installed NVIDIA driver compatible with CUDA 12.8. The GPU and storage requirements above also apply. Extract the whole project onto persistent storage, open Bash, and replace the first path with the repository root. The commands install the reference run’s PyTorch build and pinned project packages in a local environment. [Official PyTorch CUDA 12.8 wheels](https://download.pytorch.org/whl/cu128/torch/)
 
-For another trusted connection, add `additional_ssh_rules` to the same local JSON file. For example (replace the documentation IP with your hotspot's public IP):
+~~~bash
+cd /path/to/transformer-calibration-repo
+python3.12 -m venv .venv
+.venv/bin/python -m pip install torch==2.8.0+cu128 --index-url https://download.pytorch.org/whl/cu128
+.venv/bin/python -m pip install -r requirements.runpod-overlay.txt
+.venv/bin/python -m pip check
 
-```json
-"additional_ssh_rules": {
-  "MattHotSpot": { "source": "203.0.113.10/32", "priority": 1011 }
-}
-```
+if [[ ! -e .env ]]; then
+  printf 'TRANSFORMER_CALIBRATION_PERSISTENT_ROOT=%q\n' "$(pwd -P)" > .env
+fi
+~~~
 
-Keep a comma between JSON fields. Each additional rule permits TCP destination port 22 from that IP, using any source port. Use distinct priorities other than 1001, which belongs to the primary SSH rule. Update this configuration when your IP changes and regenerate the Terraform plan. Portal-only rules can be removed by a later Terraform apply because Terraform manages the security group's rules.
+If you already have a `.env` from another checkout, update its paths to the current checkout and storage root. If your host sets cache variables such as `HF_HOME` or `TMPDIR`, point them to directories under that persistent root. On a multi-GPU host, use `export CUDA_VISIBLE_DEVICES=0` before running the commands, with the index of the GPU assigned to you.
 
-Terraform automatically reads this file. It is ignored by Git. Defaults live in `variables.tf`; add overrides such as `auto_shutdown_enabled` only when needed.
+### Check the GPU and download resources
 
-Use the repository's `cloud` helper for both tools:
+Run this block from the repository root on either host. The local launcher `scripts/runpod` reads `.env` and invokes `.venv/bin/python` on both hosts. The commands check GPU compatibility, download the pinned model and datasets, and check the local cache.
 
-```sh
-./cloud az login
-./cloud az account list --output table
-./cloud az account show --query '{Name:name,SubscriptionId:id}' --output table
-```
+~~~bash
+nvidia-smi
+chmod +x scripts/runpod
+scripts/runpod -c 'from pathlib import Path; from src.artifacts import read; from src.inference import hardware; print(hardware(read(Path("config/full_study.json"))))'
+scripts/runpod scripts/download_resources.py
+scripts/runpod scripts/download_resources.py --offline
+~~~
 
-The helper sets `AZURE_CONFIG_DIR` to this repository's ignored `.azure/` directory. This holds a **separate login and selected subscription**, leaving the global Azure profile used by your other VM alone. Before ordinary Azure commands or authenticated Terraform commands, the helper selects the subscription from `personal.auto.tfvars.json`; if selection fails, it stops instead of using another subscription. Login and account listing work before that file is filled in, so you can discover your new subscription ID.
+Email is optional and off by default. Configure it before starting the study if you want inference progress and a final email after archive verification. [Email setup, delivery test, and usage](docs/EMAIL_NOTIFICATIONS.md)
 
-The helper also uses the local Azure profile for Terraform authentication and always runs Terraform in `VirtualMachine/terraform`. It disregards inherited `ARM_*` credentials so another project's service-principal settings cannot silently replace this CLI login. Explicit CLI flags or Terraform variable overrides remain your responsibility. Plain `az` commands outside the helper continue to use your normal global profile; Azure CLI does not automatically discover this repository's configuration.
+## Run the full study with one command
 
-Do not copy Terraform state from the other VM's repository. Keep this deployment's ignored state and plans in this checkout and back up the state securely.
+After setup, paste this block **from the repository root on the GPU machine**. This single runner invocation performs preparation, inference, analysis, and archive verification. You can use it as the entire study workflow and skip the individual commands below. For a long remote run, use an SSH session with a terminal multiplexer such as `tmux`.
 
-## Check and deploy
+~~~bash
+mkdir -p artifacts/logs
+set -o pipefail
 
-Check the selected subscription and region before provisioning:
+PYTHONUNBUFFERED=1 scripts/runpod -m src.run_experiments \
+  --config config/full_study.json \
+  --run-dir artifacts/runs/full-study-repro \
+  --analysis-output artifacts/analyses/full-study-repro-analysis \
+  --archive artifacts/backups/full-study-repro.tar.gz \
+  2>&1 | tee -a artifacts/logs/full-study-repro-console.log
+~~~
 
-```sh
-./cloud az vm image show --location southcentralus --urn microsoft-dsvm:ubuntu-2204:2204-gen2:25.06.18
-./cloud az vm list-skus --location southcentralus --size Standard_E8s_v5 --all --output table
-./cloud az vm list-skus --location southcentralus --size Standard_NC24ads_A100_v4 --all --output table
-./cloud az vm list-usage --location southcentralus --output table
-```
+If inference is interrupted after preparation finishes, repeat the command with `--resume artifacts/runs/full-study-repro` in place of the `--config` and `--run-dir` lines. The runner skips validated results already on disk. Keep the same source revision, environment, and GPU when resuming. If analysis or packaging already created its output, choose fresh analysis and archive paths. For a new run, choose a new run directory and new output paths.
 
-The A100 phase needs 24 available GPU-family vCPUs and 24 available total regional vCPUs. CPU development needs its own family quota. Quota is not a capacity reservation.
+## Run each stage individually
 
-Provider auto-registration is disabled. Register the three services used by this configuration once, if not already registered:
+Use these commands in order as an alternative to the one-command workflow. Run each from the same repository root after setup.
 
-```sh
-./cloud az provider register --namespace Microsoft.Compute --wait
-./cloud az provider register --namespace Microsoft.Network --wait
-./cloud az provider register --namespace Microsoft.DevTestLab --wait
-```
+1. **Prepare the study.** Select the test questions, construct the prompts and background streams, and seal all 24,000 inputs in the run directory.
 
-Then initialize, validate, and review the plan:
+   ~~~bash
+   scripts/runpod -m src.run_experiments \
+     --config config/full_study.json \
+     --run-dir artifacts/runs/full-study-repro \
+     --prepare-only
+   ~~~
 
-```sh
-./cloud terraform init
-./cloud terraform fmt -check
-./cloud terraform validate
-./cloud terraform plan -out=deployment.tfplan
-```
+2. **Score the prompts.** Run batch-one GPU inference and save each evaluation as it completes. Use the same command to resume interrupted inference.
 
-The saved plan is written in `VirtualMachine/terraform`. After reviewing it, deploy and obtain the connection command:
+   ~~~bash
+   scripts/runpod -m src.run_experiments \
+     --resume artifacts/runs/full-study-repro
+   ~~~
 
-```sh
-./cloud terraform apply deployment.tfplan
-./cloud terraform output -raw ssh_command
-```
+3. **Generate the results.** Read the saved scores and create metric tables, 2,000-resample paired bootstrap intervals, and PNG/PDF figures. `completeness_report.json` should report **24,000 saved evaluations and 1,500 paired-complete questions**.
 
-Keep notebooks behind an SSH tunnel. Use your own Jupyter process and token in the project venv rather than opening public notebook ports or relying on password-based DSVM JupyterHub login.
+   ~~~bash
+   scripts/runpod -m src.analyze_results \
+     --run artifacts/runs/full-study-repro \
+     --config config/analysis.json \
+     --output artifacts/analyses/full-study-repro-analysis
+   ~~~
 
-## Switch between CPU and GPU
+4. **Package and verify.** Bundle the run and analysis, verify the archive members, and write SHA-256 checksum files. Copy the archive and its checksum files together to keep a portable copy of the results.
 
-Save all work before resizing. Change `vm_size` in `personal.auto.tfvars.json` to `Standard_NC24ads_A100_v4` for experiments or `Standard_E8s_v5` for development. Keep the image, region, and disk unchanged.
+   ~~~bash
+   scripts/runpod scripts/package_run.py \
+     --include artifacts/runs/full-study-repro artifacts/analyses/full-study-repro-analysis \
+     --output artifacts/backups/full-study-repro.tar.gz
 
-```sh
-./cloud az vm deallocate --resource-group transformer-calibration-southcentralus-rg --name transformer-calibration-southcentralus-vm
-./cloud terraform plan -out=resize.tfplan
-./cloud terraform apply resize.tfplan
-./cloud az vm start --resource-group transformer-calibration-southcentralus-rg --name transformer-calibration-southcentralus-vm
-```
+   (cd artifacts/backups && sha256sum -c full-study-repro.tar.gz.sha256)
+   ~~~
 
-Review the resize plan before applying: the intended change is the VM size, not VM or disk replacement. If names were customized, use `terraform output resource_group` and `terraform output vm_name` through the helper to obtain them. Allocation can fail if the GPU is unavailable, even with approved quota.
+## Run from a notebook instead
 
-At the first GPU boot, verify `nvidia-smi`, PyTorch CUDA access, and a 32K-context forward pass. Installed packages and cached downloads remain on the managed OS disk across resizes, but processes restart and the model must reload into memory. Put no authoritative files on temporary/local disks. Pin the working Python dependencies and keep thinking disabled.
+Run either notebook in **JupyterLab on the GPU host**. On Runpod, open **Connect → Jupyter Lab** under the Pod's HTTP services. On another Linux GPU host, complete the Linux environment setup above, then run `jupyter lab` from the repository root if JupyterLab is installed. Browse to `notebooks/` and open the notebook with a Python 3 kernel. The notebooks use the repository's project environment to launch the study. [Runpod JupyterLab connection instructions](https://docs.runpod.io/pods/connect-to-a-pod#jupyterlab)
 
-Changing the image version or region can replace resources; an image change is not a routine resize. The configuration deliberately avoids `latest` so a later plan does not select a newer image during an unrelated size change.
-
-## Shutdown and storage
-
-Auto-shutdown deallocates the VM daily and does not restart it. Temporarily set `auto_shutdown_enabled` to `false` and apply before a long experiment, then restore it afterward. Save experiment progress frequently.
-
-Deallocate when idle using the command above. Managed disks and the static public IP can continue billing while compute is deallocated. Destroying this deployment deletes the managed OS disk and its data; back up research files separately before any destruction.
-
-See [RESOURCE_DEFINITION.md](docs/RESOURCE_DEFINITION.md) for the research configuration and [NEXT_STEPS.md](NEXT_STEPS.md) for the remaining setup and validation work.
+- [Reproduce the full study](notebooks/full_study_reproduction.ipynb) runs environment setup, all 24,000 evaluations, analysis, and packaging. It checks the result counts and displays example plots.
+- [Quick smoke test](notebooks/pilot_pipeline_walkthrough.ipynb) runs just four real GPU evaluations to check that the pipeline works on the host.

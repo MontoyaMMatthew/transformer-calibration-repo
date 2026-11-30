@@ -1,0 +1,22 @@
+{
+  "purpose": "smoke test; validation split only; pipeline check",
+  "schema_version": 1,
+  "question_split": "validation",
+  "sample_counts": {"mmlu_pro": 1, "arc_challenge": 1},
+  "selection_seed": 42,
+  "distractor_seeds": [11],
+  "context_budgets": [0, 2048],
+  "reserved_answer_tokens": 1,
+  "prompt_heading": "Background text:",
+  "batch_size": 1,
+  "device": "cuda:0",
+  "dtype": "bfloat16",
+  "attention": "sdpa",
+  "sdpa_backend": "FLASH_ATTENTION",
+  "enable_thinking": false,
+  "use_cache": false,
+  "quantization": false,
+  "logits_to_keep": 1,
+  "minimum_vram_gib": 16.2,
+  "max_attempts": 3
+}

@@ -16,6 +16,7 @@ from scripts.setup_common import write_json
 
 LOG = logging.getLogger(__name__)
 RECIPIENT = "montoyam.matthew@gmail.com"
+INFERENCE_UPDATE_SECONDS = 15 * 60
 
 
 def duration(seconds):
@@ -64,6 +65,7 @@ class Notifications:
         self.attempted = set()
         self.phase = "initializing"
         self.started = time.monotonic()
+        self.last_inference_update = self.started
         self.required = defaultdict(set)
         self.seen = set()
         self.complete = set()
@@ -143,19 +145,19 @@ class Notifications:
                       f"Saved plan: {run}\nInference has not started. Resume to begin calibration.")
 
     def begin(self, plan, records, resumed=False):
-        self.phase = "loading model and starting calibration"
+        self.phase = "loading model and starting inference"
         self.plan = plan
         for case in plan:
             self.required[case["question_key"]].add(case["evaluation_id"])
         self.update(records)
-        prefix = "Resuming calibration" if resumed else "Questions ready; starting calibration"
-        if self.required and len(self.complete) == len(self.required):
-            self.checkpoint(records)
+        if len(self.seen) == len(plan):
             return
+        prefix = "Resuming inference" if resumed else "Questions ready; starting inference"
         self.emit(f"start:{time.time_ns()}", prefix,
                   f"{'Resuming saved plan.' if resumed else 'Question preparation finished.'}\n"
                   "Loading model and checking GPU before scoring.\n" + self.progress_text() +
-                  f"\nEstimated remaining scoring time: {self.eta()}.\nMilestones use fully completed questions.")
+                  f"\nEstimated remaining scoring time: {self.eta()}.\nMilestones count saved inference evaluations.")
+        self.last_inference_update = time.monotonic()
 
     def update(self, records):
         new = records.keys() - self.seen
@@ -184,26 +186,38 @@ class Notifications:
 
     def checkpoint(self, records, current=None):
         self.update(records)
-        total = len(self.required)
-        crossed = [p for p in (25, 50, 75, 100)
-                   if total and len(self.complete) >= math.ceil(total * p / 100)
-                   and f"milestone:{p}" not in self.sent
-                   and f"milestone:{p}" not in self.attempted]
-        if not crossed:
+        saved, total = len(self.seen), len(self.plan)
+        if saved == total:
             return
-        highest = max(crossed)
-        milestones = [f"milestone:{p}" for p in crossed]
-        body = self.progress_text() + f"\nMilestones reached: {', '.join(str(p) + '%' for p in crossed)}\n"
+        elapsed = time.monotonic()
+        reported = self.sent | self.attempted
+        crossed = [p for p in (25, 50, 75) if 100 * saved >= total * p
+                   and f"inference:{p}" not in reported]
+        if not crossed and elapsed - self.last_inference_update < INFERENCE_UPDATE_SECONDS:
+            return
+        subject = f"Inference progress — {saved}/{total} evaluations saved"
+        body = self.progress_text() + "\n"
+        if crossed:
+            body += f"Inference milestones reached: {', '.join(str(p) + '%' for p in crossed)}\n"
         if current:
-            body += f"Current work: seed={current['distractor_seed']}, context={current['context_budget']} tokens\n"
-        body += f"Elapsed this invocation: {duration(time.monotonic() - self.started)}\n"
-        if highest == 100:
-            body += "Calibration finished; all planned evaluations saved and validated.\nReady for analysis; no further process is running."
-        else:
-            body += f"Estimated remaining time: {self.eta()}\n"
-        self.emit(milestones[-1], f"{highest}% complete — {len(self.complete)}/{total} questions",
-                  body, milestones)
+            body += f"Last saved work: seed={current['distractor_seed']}, context={current['context_budget']} tokens\n"
+        body += f"Elapsed this invocation: {duration(elapsed - self.started)}\nEstimated remaining scoring time: {self.eta()}\n"
+        milestones = [f"inference:{p}" for p in crossed]
+        self.emit(milestones[-1] if milestones else f"inference-update:{saved}", subject, body, milestones)
         self.attempted.update(milestones)
+        self.last_inference_update = time.monotonic()
+
+    def finished(self, analysis_output=None, archive=None):
+        title = "Inference finished"
+        body = self.progress_text() + "\nAll planned inference evaluations saved and validated."
+        key = "inference-finished"
+        if analysis_output:
+            title = "Run finished"
+            key = f"run-finished:{analysis_output}:{archive}"
+            body += f"\nAnalysis reports and plots: {analysis_output}"
+        if archive:
+            body += f"\nVerified archive and checksum sidecars: {archive}"
+        self.emit(key, title, body + f"\nElapsed this invocation: {duration(time.monotonic() - self.started)}")
 
     def stopped_early(self):
         self.emit(f"paused:{time.time_ns()}", "Calibration stopped early",
