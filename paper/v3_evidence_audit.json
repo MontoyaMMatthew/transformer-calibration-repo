@@ -1,0 +1,54 @@
+{
+  "source_directory": "artifacts/analyses/full-study-a40-v1",
+  "source_identity": "e316c456b19a6a8bf7d936c29e599d4bfca6d278d1b219b2c40f4680e6aaf58f",
+  "source_manifest_sha256": "2c57c26b52643941581ebf840989d22636306d150042df20edaabff7af2d7234",
+  "source_analysis_created_utc": "2026-11-09T01:23:56.813898+00:00",
+  "analysis_checksums_verified": 30,
+  "evaluation_rows": 24000,
+  "unique_questions": 1500,
+  "checks": [
+    "All 30 exported-file SHA256 checksums match",
+    "Every question has the full 16-condition matrix",
+    "All 96 seed/bin metric rows recomputed from per-example metrics",
+    "All 12 summary rows and baseline-delta point estimates match",
+    "Error counts/confidences and transition arithmetic match"
+  ],
+  "ece_endpoint_binning_sensitivity": {
+    "mmlu_pro": {
+      "10": -0.04470905233422917,
+      "15": -0.04480814473827682,
+      "20": -0.04433245792984952
+    },
+    "arc_challenge": {
+      "10": 0.015718960682551103,
+      "15": 0.016114651203155583,
+      "20": 0.016493400653203275
+    }
+  },
+  "endpoint_transitions": {
+    "mmlu_pro": {
+      "questions": 3000,
+      "correct_to_incorrect": 214,
+      "incorrect_to_correct": 211,
+      "incorrect_to_different_incorrect": 433,
+      "prediction_changes": 858,
+      "mean_seed_error_confidence_32k": 0.8415907498989275
+    },
+    "arc_challenge": {
+      "questions": 1500,
+      "correct_to_incorrect": 62,
+      "incorrect_to_correct": 36,
+      "incorrect_to_different_incorrect": 18,
+      "prediction_changes": 116,
+      "mean_seed_error_confidence_32k": 0.9337686266930724
+    }
+  },
+  "summed_forward_and_scoring_hours": 13.876326353035951,
+  "peak_cuda_reserved_gib": 14.123046875,
+  "minimum_headroom_fraction": 0.668641459661464,
+  "limits": [
+    "Original GPU run directory, full probability vectors, prompts and environment manifest are absent locally",
+    "Original 2,000-resample subject-stratified bootstrap intervals retained from saved analysis; not rerun",
+    "No new GPU inference, prompt changes, calibrator fitting, or hypothesis changes"
+  ]
+}

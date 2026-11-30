@@ -1,0 +1,122 @@
+Transformer calibration paper v3: changes and interpretation
+Prepared November 22, 2026 for Matthew M. Montoya
+
+Deliverables
+- transformer_calibration_report_draft_v3.tex and compiled PDF.
+- transformer_calibration_report_draft_v3.zip: portable LaTeX source, the four
+  generated table files, two embedded-font vector figures, audit, and these notes.
+- build_v3_results.py: verifies the exported analysis and regenerates tables/figures.
+- v3_evidence_audit.json: source identity, verification results, and audit limits.
+
+Source
+The starting manuscript is transformer_calibration_report_draft_v2_2.tex.
+Results come from artifacts/analyses/full-study-a40-v1, created November 9, 2026 UTC.
+All 24,000 expected evaluations are saved. The complete paired sample is 1,000
+MMLU-Pro and 500 ARC-Challenge test questions, with no incomplete-question
+exclusions. Background seeds 11, 22, and 33 are repetitions of the same questions,
+not additional independent questions. The separate 40-question validation pilot
+is excluded from all main-study estimates. The original v2.2 is preserved.
+
+Sections added or completed
+1. Results: Full A40 Study replaces Results: Validation Pilot and its pending-study
+   warning. Subsections cover completeness; MMLU-Pro and the primary comparison;
+   ARC-Challenge; answer changes and confidence on errors; ECE binning sensitivity;
+   and observed computation time/memory.
+2. Discussion is now complete. It addresses the hypothesis result, confidence
+   softening without an accuracy gain, hidden answer instability, NLL/Brier
+   disagreement, assumptions/limits, and proposed follow-up experiments.
+3. Conclusion is now complete and states what the full study actually supports.
+4. A provenance appendix identifies the source run, saved manifest hash, and audit.
+
+Other manuscript modifications
+- Rewrote the abstract around completed full-study results.
+- Updated the Introduction's contribution paragraph from pilot feasibility to
+  the actual findings and their scope.
+- Updated Method and the design table from planned samples to completed counts;
+  expanded execution/completeness/provenance reporting.
+- Clarified secondary/exploratory analyses and pointwise intervals, with no
+  familywise multiplicity adjustment.
+- Replaced pilot tables/figures with full-study trajectories, endpoint differences
+  and intervals, transition counts, binning sensitivity, and two readable vector
+  figures with embedded fonts and the saved bootstrap intervals.
+- Removed the unsupported claim that batch size one ensures probability stability;
+  described it as the accepted execution policy instead.
+- Distinguished validated pilot package versions from full-run versions that cannot
+  be independently checked from the local analysis export alone.
+- Preserved the title, author, literature/bibliography, research questions, primary
+  hypothesis, checkpoint/resource pins, prompt, metrics, sampling design, and
+  scoring definition. No new GPU inference or calibrator fitting was performed.
+
+What the study taught us
+1. The primary hypothesis was not supported in its specified direction.
+   MMLU-Pro ECE decreased from 0.5199 to 0.4752 at 32K. Its change was -0.0447,
+   with paired 95% bootstrap interval [-0.0684, -0.0203]. This supports lower measured
+   top-label calibration error under this intervention. It does not establish a
+   monotonic effect across intermediate budgets or full multiclass calibration.
+2. Better probability scores did not mean better answers.
+   MMLU-Pro accuracy was 40.50% at baseline and 40.40% at 32K; the change was
+   -0.10 percentage points, interval [-2.37, 2.03]. Confidence fell from 92.49% to
+   87.89%, and entropy increased. NLL and Brier also improved. The descriptive
+   pattern is less concentrated probabilities with little net accuracy change.
+   An interval spanning zero does not demonstrate accuracy equivalence.
+3. Stable aggregate accuracy concealed extensive answer changes.
+   At 32K, 858/3,000 MMLU-Pro question-background comparisons (28.6%) changed their
+   baseline prediction: 214 correct-to-incorrect, 211 incorrect-to-correct, and
+   433 incorrect-to-different-incorrect. The harmful and helpful transitions almost
+   balanced. These are repeated pairs, not 3,000 independent questions or a claim
+   that exactly 28.6% of unique questions changed under at least one background.
+4. Confidence remained poorly aligned with correctness.
+   At 32K, MMLU-Pro mean confidence was 87.89% against 40.40% accuracy; mean
+   seed-specific confidence on errors was 84.16%. Lower ECE is a relative
+   improvement from a severely overconfident baseline, not evidence of trustworthy
+   confidence or a validated practical calibration remedy.
+5. ARC-Challenge did not establish a common direction across benchmarks.
+   Accuracy was 88.20% to 86.47%; confidence was 98.77% to 98.45%; ECE was 0.1064
+   to 0.1222. ECE change +0.0157 had interval [-0.0049, 0.0349]. Its accuracy, NLL,
+   Brier, and confidence endpoint intervals also include zero. NLL decreased while
+   Brier increased as point estimates. This is unresolved, mixed secondary evidence,
+   not a resolved calibration deterioration or a tested dataset interaction.
+6. Binning sensitivity supports the observed signs.
+   MMLU-Pro ECE changes across 10/15/20 bins were -0.0447/-0.0448/-0.0443; ARC
+   changes were +0.0157/+0.0161/+0.0165. These are point-estimate checks; the
+   saved bootstrap intervals were calculated for the primary 10-bin ECE.
+
+Assumptions and limits that matter
+- Confidence is conditional on the valid answer-label tokens, not unrestricted
+  generated text, self-reported confidence, or the probability that an explanation
+  is true. Answer order was fixed, and label preferences were not separately varied.
+- WikiText was intended to be irrelevant, without verifying semantic irrelevance
+  for every question. Incidental helpful content is possible.
+- Longer background changes content, question position, and instruction distance.
+  The design cannot isolate a pure token-length or attention mechanism.
+- Bootstrap intervals treat questions as sampling units, preserve MMLU-Pro subject
+  allocations, and condition on these three background streams. They do not cover
+  all possible backgrounds, models, or prompt configurations.
+- Results concern one Qwen3-4B checkpoint with thinking disabled on sampled test
+  questions. A held-out benchmark split does not establish absence of pretraining
+  overlap. Cross-benchmark differences in choice count and task difficulty matter.
+- Error-confidence comparisons can involve different sets of incorrect answers.
+- The exported analysis is internally consistent: all 30 file checksums match,
+  all questions have the full condition matrix, all 96 seed/bin metric rows and
+  all 12 summary/delta point-estimate rows reproduce from per-example metric rows,
+  and error-confidence/transition arithmetic agrees.
+- The original GPU run directory, full probability vectors, prompts, subject
+  metadata, and full-run environment manifest are absent from this checkout.
+  The original 2,000-resample paired stratified bootstrap intervals were retained
+  from the saved analysis, not independently regenerated. The audit is not a GPU
+  replay or an independent verification of the original probability extraction.
+
+A conclusion you can defend
+Under this specific Qwen3-4B direct-answer protocol, longer WikiText prefixes reduced
+MMLU-Pro measured overconfidence and improved probability scores without an observed
+endpoint accuracy gain, while many individual predictions changed. ARC-Challenge
+did not establish the same calibration direction. Thus, context robustness should
+be evaluated using accuracy, probability quality, calibration, and answer stability
+together. The study does not justify the claims that long context universally
+worsens calibration, that added distractors improve reasoning, or that long
+background is a practical calibration method.
+
+Useful next experiments, not changes made here
+Compare more checkpoints and background seeds; randomize choice order; verify
+background relevance; vary instruction/question placement independently of length;
+and compare a temperature-scaling baseline fitted on a separate calibration split.
