@@ -26,7 +26,9 @@ def validate_config(config):
         raise ValueError("Use validation for a pilot or test for a full study")
     expected = read(ROOT / "config" / profiles[split])
     if split == "validation" and config.get("purpose") != expected["purpose"]:
-        expected = read(ROOT / "config/smoke.json")
+        smoke = read(ROOT / "config/smoke.json")
+        if config.get("purpose") == smoke["purpose"]:
+            expected = smoke
     if set(config) != set(expected):
         raise ValueError("Unsupported or missing experiment configuration keys")
     mutable = {"sample_counts", "selection_seed", "batch_size", "minimum_vram_gib"}
