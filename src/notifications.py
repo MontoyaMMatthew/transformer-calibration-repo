@@ -15,7 +15,6 @@ from pathlib import Path
 from scripts.setup_common import write_json
 
 LOG = logging.getLogger(__name__)
-RECIPIENT = "montoyam.matthew@gmail.com"
 INFERENCE_UPDATE_SECONDS = 15 * 60
 
 
@@ -27,12 +26,15 @@ def send_email(subject, body):
     """Return False if disabled or unsuccessful. Never expose SMTP error text/secrets."""
     if os.environ.get("TC_EMAIL_ENABLED", "0").lower() not in {"1", "true", "yes"}:
         return False
+    host = os.environ.get("TC_SMTP_HOST", "").strip()
+    sender = os.environ.get("TC_EMAIL_FROM", "").strip()
+    recipients = os.environ.get("TC_EMAIL_TO", "").strip()
+    if not (host and sender and recipients):
+        LOG.warning("Email notification skipped. Set TC_SMTP_HOST, TC_EMAIL_FROM, and TC_EMAIL_TO.")
+        return False
     try:
-        host = os.environ["TC_SMTP_HOST"]
-        sender = os.environ["TC_EMAIL_FROM"]
-        recipient = os.environ.get("TC_EMAIL_TO", RECIPIENT)
         message = EmailMessage()
-        message["From"], message["To"], message["Subject"] = sender, recipient, subject
+        message["From"], message["To"], message["Subject"] = sender, recipients, subject
         message.set_content(body)
         mode = os.environ.get("TC_SMTP_SECURITY", "starttls")
         if mode not in {"ssl", "starttls"}:

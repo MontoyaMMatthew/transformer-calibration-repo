@@ -139,7 +139,8 @@ def test_state_write_failure_does_not_stop_work(tmp_path, delivered, monkeypatch
 
 
 @pytest.mark.parametrize("security", ["ssl", "starttls"])
-def test_smtp_tls_delivery(monkeypatch, security):
+@pytest.mark.parametrize("recipients", [("reader@example.org",), ("reader@example.org", "team@example.org")])
+def test_smtp_tls_delivery(monkeypatch, security, recipients):
     monkeypatch.setenv("TC_EMAIL_ENABLED", "1")
     monkeypatch.setenv("TC_SMTP_HOST", "smtp.example.org")
     monkeypatch.setenv("TC_EMAIL_FROM", "sender@example.org")
@@ -147,7 +148,7 @@ def test_smtp_tls_delivery(monkeypatch, security):
     monkeypatch.setenv("TC_SMTP_PASSWORD", "secret")
     monkeypatch.setenv("TC_SMTP_SECURITY", security)
     monkeypatch.delenv("TC_SMTP_PORT", raising=False)
-    monkeypatch.delenv("TC_EMAIL_TO", raising=False)
+    monkeypatch.setenv("TC_EMAIL_TO", ", ".join(recipients))
     client = MagicMock()
     factory = MagicMock(return_value=client)
     monkeypatch.setattr(module.smtplib, "SMTP_SSL" if security == "ssl" else "SMTP", factory)
@@ -158,7 +159,7 @@ def test_smtp_tls_delivery(monkeypatch, security):
     assert connection.starttls.called == (security == "starttls")
     connection.login.assert_called_once_with("sender@example.org", "secret")
     message = connection.send_message.call_args.args[0]
-    assert message["To"] == module.RECIPIENT
+    assert tuple(address.addr_spec for address in message["To"].addresses) == recipients
     assert message["Subject"] == "Title"
 
 
@@ -171,9 +172,29 @@ def test_disabled_and_bad_credentials_do_not_raise(monkeypatch, caplog):
     monkeypatch.setenv("TC_EMAIL_ENABLED", "1")
     monkeypatch.setenv("TC_SMTP_HOST", "smtp.example.org")
     monkeypatch.setenv("TC_EMAIL_FROM", "sender@example.org")
+    monkeypatch.setenv("TC_EMAIL_TO", "reader@example.org")
     monkeypatch.setenv("TC_SMTP_SECURITY", "ssl")
     assert not send_email("Title", "Body")
+    factory.assert_called_once()
     assert "private-secret" not in caplog.text
+
+
+@pytest.mark.parametrize("recipients", [None, "", "  "])
+def test_enabled_email_requires_explicit_recipients(monkeypatch, caplog, recipients):
+    monkeypatch.setenv("TC_EMAIL_ENABLED", "1")
+    monkeypatch.setenv("TC_SMTP_HOST", "smtp.example.org")
+    monkeypatch.setenv("TC_EMAIL_FROM", "sender@example.org")
+    if recipients is None:
+        monkeypatch.delenv("TC_EMAIL_TO", raising=False)
+    else:
+        monkeypatch.setenv("TC_EMAIL_TO", recipients)
+    smtp = MagicMock()
+    monkeypatch.setattr(module.smtplib, "SMTP", smtp)
+    monkeypatch.setattr(module.smtplib, "SMTP_SSL", smtp)
+
+    assert not send_email("Title", "Body")
+    smtp.assert_not_called()
+    assert "TC_EMAIL_TO" in caplog.text
 
 
 def test_preparation_estimate_uses_previous_timing(tmp_path, delivered, monkeypatch):

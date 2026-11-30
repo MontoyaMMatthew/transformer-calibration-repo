@@ -1,8 +1,8 @@
 # Email notifications
 
-The experiment CLI can send phase updates to `montoyam.matthew@gmail.com`.
-Notifications use Python's standard library and SMTP over TLS. No additional
-Python dependency is needed. The recipient can be overridden with `TC_EMAIL_TO`.
+The experiment CLI can send inference progress and completion emails to
+recipients you choose. Notifications use Python's standard library and SMTP
+over TLS.
 
 ## Running without email (default)
 
@@ -17,41 +17,51 @@ The project's ordinary Python, dataset/model, GPU, and storage setup still appli
 Any `.env` used by `scripts/runpod` can contain only the normal path settings;
 none of the `TC_EMAIL_*` or `TC_SMTP_*` entries is required.
 
-## Optional Gmail setup
+## Configure your own email notifications
 
-Only if opting into email, add the email settings from `.env.example` to the
-ignored `.env` file on the **machine running the experiment**. The example includes
-Gmail settings with delivery disabled and the password empty.
+Add the email settings to the ignored `.env` file on the **machine running the
+experiment**. Keep the existing storage settings in that file.
 
-1. Enable Google 2-Step Verification and create an app password:
-   [Google's app-password instructions](https://support.google.com/accounts/answer/185833).
-   App passwords may be unavailable for some account configurations.
-2. In `.env`, set `TC_EMAIL_TO` to your recipient address and set both
-   `TC_EMAIL_FROM` and `TC_SMTP_USERNAME` to your sending Gmail address.
-   Set `TC_SMTP_PASSWORD` to the app password without display spaces, and
-   set `TC_EMAIL_ENABLED=1`.
-3. Run the delivery check from the repository root:
+1. Choose an SMTP account you can send from. For Gmail, enable 2-Step
+   Verification and create an app password if your account supports it. Use
+   your full Gmail address as the SMTP username. [Google's app-password instructions](https://support.google.com/accounts/answer/185833)
+2. Replace the example addresses and password below with your own values.
+   `TC_EMAIL_TO` accepts one address or a comma-separated list. An empty
+   recipient list skips delivery.
+
+   ```bash
+   TC_EMAIL_ENABLED=1
+   TC_EMAIL_TO='reader@example.org,teammate@example.org'
+   TC_EMAIL_FROM='sender@example.org'
+   TC_SMTP_HOST=smtp.gmail.com
+   TC_SMTP_PORT=465
+   TC_SMTP_SECURITY=ssl
+   TC_SMTP_USERNAME='sender@example.org'
+   TC_SMTP_PASSWORD='your-app-password'
+   ```
+
+   The block shows Gmail's SMTP settings. Paste a Gmail app password without
+   spaces. For another provider, use its host, port, TLS mode, and credentials.
+   The supported TLS modes are `ssl` (port 465 by default) and `starttls`
+   (port 587 by default). A relay that allows unauthenticated sending can
+   leave `TC_SMTP_USERNAME` and `TC_SMTP_PASSWORD` empty.
+3. Run the delivery check from the repository root.
 
    ```bash
    scripts/runpod -m src.notifications --test-email
    ```
 
-   This sends one clearly labeled test email and starts no experiment. Success
-   means the SMTP server accepted it; check your inbox/spam folder to confirm
-   receipt. The command exits unsuccessfully if disabled or delivery fails.
+   This sends one labeled test message to the configured recipients. Check
+   their inboxes or spam folders to confirm receipt after the SMTP server
+   accepts it.
+
+4. Start the experiment with the commands in the [reproduction guide](../README.md).
+   If running a notebook, also set `ENABLE_EMAIL = True` in its setup cell.
 
 `scripts/runpod` automatically exports `.env`. An explicit `TC_EMAIL_ENABLED`
-in the calling environment takes precedence over the file. For another Python launcher,
-export the same variables first (`set -a; source .env; set +a`). Configure the
-ignored environment separately on RunPod/Azure; Git does not transfer it.
-Keep `.env` private and outside research bundles.
-
-Gmail defaults are `smtp.gmail.com`, port `465`, and `TC_SMTP_SECURITY=ssl`.
-Other SMTP providers can use `ssl` or `starttls` (default port `587`).
-`TC_SMTP_HOST` and `TC_EMAIL_FROM` are required when enabled. Authentication
-uses `TC_SMTP_USERNAME` and `TC_SMTP_PASSWORD` when a username is supplied.
-`TC_EMAIL_ENABLED=0` disables sending. Credentials never enter scientific
-configuration, saved source snapshots, notification state, or email bodies.
+in the calling environment takes precedence over the file. If you launch Python
+directly, export the same settings from Bash by running `set -a`, `source .env`,
+and `set +a`. Keep `.env` private and configure it separately on each host.
 
 ## When emails are sent
 
