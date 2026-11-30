@@ -37,7 +37,7 @@ driver; no driver/toolkit or project-package changes are needed for preflight.
 
 ## Validation scope and command
 
-The initial validation ran from `/home/azureuser/transformer-calibration-repo` on the GPU VM with:
+The initial validation ran from the project folder on the GPU VM with:
 
 ```bash
 source .venv/bin/activate
@@ -112,11 +112,10 @@ Reports and durable records are ignored under
 `artifacts/environment/gpu-host.json` and `gpu-preflight.json`.
 
 The owner has already verified the Step 001 archive on the Mac. New GPU records
-will need their own independent copy at
-`/Volumes/X9/projects/transformer-calibration-backups`. The verified CPU archive
-is preserved. The local infrastructure checkout should also record the A100
-size so a later Terraform apply agrees with the actual VM; this remote checkout
-has no personal Terraform configuration or Azure login.
+will need their own independent backup. The verified CPU archive is preserved.
+Record the A100 size in the local infrastructure folder so a later Terraform
+apply agrees with the actual VM. The remote project folder has no personal
+Terraform configuration or Azure login.
 
 ## Measured results (October 4, 2026)
 
@@ -154,13 +153,18 @@ other attention backends, and the full scientific pilot were not tested.
 
 The independent CPU backup remains verified. The new GPU archive is prepared
 on the VM, with every member and the archive checksum verified locally. Its
-independent Mac copy has **not yet been confirmed**. Run on the Mac, substituting
-your existing SSH host and adding your usual key option to `scp` if needed:
+independent Mac copy has **not yet been confirmed**. Run on the Mac with your
+backup folder, SSH connection, and project path on the VM. Add your usual key
+option to `scp` if needed.
 
 ```bash
-cd /Volumes/X9/projects/transformer-calibration-backups
-scp azureuser@YOUR_EXISTING_VM_SSH_HOST:/home/azureuser/transformer-calibration-repo/artifacts/environment/step-002-gpu.tar.gz .
-scp azureuser@YOUR_EXISTING_VM_SSH_HOST:/home/azureuser/transformer-calibration-repo/artifacts/environment/step-002-gpu.tar.gz.sha256 .
+BACKUP_DIR="$HOME/transformer-calibration-backups"
+VM_SSH='user@your-vm-host'
+VM_PROJECT_DIR='/path/to/transformer-calibration-repo'
+mkdir -p "$BACKUP_DIR"
+cd "$BACKUP_DIR"
+scp "$VM_SSH:$VM_PROJECT_DIR/artifacts/environment/step-002-gpu.tar.gz" .
+scp "$VM_SSH:$VM_PROJECT_DIR/artifacts/environment/step-002-gpu.tar.gz.sha256" .
 shasum -a 256 -c step-002-gpu.tar.gz.sha256
 mkdir -p step-002-gpu
 tar -xzf step-002-gpu.tar.gz -C step-002-gpu

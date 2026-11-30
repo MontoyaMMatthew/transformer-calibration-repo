@@ -45,7 +45,7 @@ experiment**. Keep the existing storage settings in that file.
    The supported TLS modes are `ssl` (port 465 by default) and `starttls`
    (port 587 by default). A relay that allows unauthenticated sending can
    leave `TC_SMTP_USERNAME` and `TC_SMTP_PASSWORD` empty.
-3. Run the delivery check from the repository root.
+3. Run the delivery check from the extracted project folder.
 
    ```bash
    scripts/runpod -m src.notifications --test-email

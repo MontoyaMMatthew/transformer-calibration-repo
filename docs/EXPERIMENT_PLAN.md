@@ -273,11 +273,7 @@ Each experiment configuration produces its own run directory. Multiple configura
 
 Store authoritative working artifacts under the repository's `artifacts/` directory on the VM's persistent managed disk. Record its absolute path in the run manifest. Do not use the VM's temporary disk for authoritative results.
 
-The corresponding local path is:
-
-```text
-/Users/matthewmontoya/A1_JHU_School/DLT_744/transformer-calibration-repo/artifacts/
-```
+On a local machine, use `artifacts/` inside the project folder.
 
 Proposed contents:
 

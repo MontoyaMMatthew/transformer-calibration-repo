@@ -31,15 +31,15 @@ The image and storage below are intended settings from the resource definition, 
 | Architecture | x86-64 | Verified x86_64 |
 | Region | South Central US | Metadata confirms `southcentralus` |
 | Persistent disk | Planned 256 GiB managed SSD | 256 GiB `StandardSSD_LRS` managed OS disk; `/dev/sda1` ext4 root, 172 GiB free before setup; no Azure resource disk |
-| Repository path | Existing checkout on persistent disk | `/home/azureuser/transformer-calibration-repo`; managed OS disk verified against metadata and mounts |
+| Project folder | Persistent disk | Managed OS disk verified against metadata and mounts |
 | Python executable/version | Installed interpreter compatible with selected packages | `/anaconda/envs/azureml_py310_sdkv2/bin/python`, CPython 3.10.18 |
-| Virtual environment | `<repo>/.venv` | `/home/azureuser/transformer-calibration-repo/.venv`; `include-system-site-packages = false` |
+| Virtual environment | `.venv/` within the project folder | `include-system-site-packages = false` |
 | PyTorch version/build/index | Stable CUDA-enabled wheel; CPU validated first | `2.7.1+cu118`, official `https://download.pytorch.org/whl/cu118`; CUDA 11.8 bundled runtime |
 | Transformers version | Stable version supporting Qwen3 | `4.57.6`; Qwen3 imports, tokenizer, FP32 inference passed |
-| Cache location | `<repo>/cache/huggingface` | `/home/azureuser/transformer-calibration-repo/cache/huggingface` on managed OS disk |
-| Artifact location | `<repo>/artifacts` | `/home/azureuser/transformer-calibration-repo/artifacts` on managed OS disk |
+| Cache location | `cache/huggingface/` within the project folder | Managed OS disk |
+| Artifact location | `artifacts/` within the project folder | Managed OS disk |
 | Shutdown schedule | Inspect current Azure setting | Owner confirmed daily 23:00, reported as MST, October 3, 2026. Repository time-zone default is Azure `Mountain Standard Time` (Denver); the exact deployed zone ID was not read by the agent |
-| Independent backup | Directory on the Mac, separate from VM | `/Volumes/X9/projects/transformer-calibration-backups`; owner confirmed copy and verification October 3, 2026 |
+| Independent backup | Directory on the Mac, separate from VM | Owner confirmed copy and verification October 3, 2026 |
 | CPU validation date | After Step 001 checks pass | 2026-10-03 UTC; imports, consistency, schema/tokenizer, online/offline FP32 choice scoring passed |
 | GPU validation | A100 BF16/native context through 32K | Passed 2026-10-04: two validation questions across all six conditions; forced flash attention and interruption recovery passed |
 | Current VM size | `Standard_NC24ads_A100_v4` | Verified in metadata; 24 CPUs, approximately 216.3 GiB OS-visible RAM, one A100 80 GB PCIe |
@@ -47,7 +47,7 @@ The image and storage below are intended settings from the resource definition, 
 
 ## 1. Inspect the host and storage
 
-Run the following on the VM, from the existing repository checkout:
+Run the following on the VM from the project folder:
 
 ```bash
 pwd
@@ -207,7 +207,7 @@ Append actual setup commands, selected versions, validation evidence, and subseq
 
 ## Remote setup record (October 3, 2026)
 
-The clean checkout initially pointed at `main` (`ded8b25`). The requested
+The project initially used `main` (`ded8b25`). The requested
 Step 001 and environment plan existed on `origin/dev` (`2b60f9c`), a descendant
 of main. Setup uses local branch `codex/cpu-environment` based on that revision.
 The initial setup task left source changes uncommitted and included them in
@@ -232,7 +232,7 @@ not inherit the DSVM's Python packages.
 
 ### Installation and fresh-shell commands
 
-Run from `/home/azureuser/transformer-calibration-repo`:
+Run from the project folder:
 
 ```bash
 /anaconda/envs/azureml_py310_sdkv2/bin/python -m venv .venv
@@ -250,9 +250,9 @@ python scripts/download_resources.py --offline
 python scripts/verify_environment.py --cpu-smoke --offline
 ```
 
-On a new checkout, create `.env` from `.env.example` and enter the absolute
-persistent paths before sourcing it. The scripts also use repository-local
-persistent defaults when those variables are unset. The installed pip 23.0.1
+In a fresh project folder, create `.env` from `.env.example` and set the
+absolute persistent root before sourcing it. The scripts use defaults in the
+project folder for optional paths. The installed pip 23.0.1
 failed to normalize `typing_extensions` wheel metadata from the PyTorch index;
 upgrading **only the venv's pip** to 25.3 resolved the failure.
 
@@ -297,9 +297,8 @@ gold log-probability. Only answer-position vocabulary logits are materialized.
 
 ### Owner confirmations and completion
 
-The backup destination is `/Volumes/X9/projects/transformer-calibration-backups`.
 The owner confirmed on October 3, 2026 that the backup was copied and verified
-there and the live shutdown schedule was confirmed at 11pm MST. These are owner
+on the Mac and the live shutdown schedule was confirmed at 11pm MST. These are owner
 confirmations; the remote agent cannot inspect the Mac-mounted volume and has
 no authenticated Azure CLI account. Step 001 is **complete**. Retain
 [the manual instructions](next_steps/STEP_001_MANUAL.md) for future backups.
@@ -477,12 +476,12 @@ paths, package consistency, inference settings, timings, and peak memory.
 Source hashes identify relevant uncommitted implementation files.
 
 A separate `artifacts/environment/step-002-gpu.tar.gz` with archive/member
-checksums is prepared for `/Volumes/X9/projects/transformer-calibration-backups`.
+checksums is prepared for an independent backup on the Mac.
 Its Mac copy is pending; the owner-verified Step 001 archive is preserved.
 Copy/verification commands are in [Step 002](next_steps/STEP_002.md). Personal
-Terraform settings and Azure authentication are absent from this remote checkout;
+Terraform settings and Azure authentication are absent from this remote project folder;
 confirm the owner-local `vm_size` matches the active A100 configuration and
-retain the reviewed resize plan in that infrastructure checkout.
+retain the reviewed resize plan in the local infrastructure folder.
 
 This is successful hardware/runtime validation, not the full scientific pilot
 or main experiment. CPU-to-A100 resize was verified; a later return to CPU has

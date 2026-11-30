@@ -7,7 +7,7 @@ to freeze the final source, prepare fresh inputs, and explicitly launch the full
 study. Email is optional. The earlier setup checklist below is historical;
 its references to an unstarted pilot no longer describe the saved results.
 
-RunPod update, October 18: the checkout is on `dev`, the A40 environment and
+RunPod update, October 18: the project uses branch `dev`, the A40 environment and
 pinned resources are prepared on `/workspace`, and separate 32K runtime/recovery
 validation passed. The scientific pilot runner, CPU metrics/figures and batch
 screening tools are implemented but the pilot remains unstarted, pending owner
@@ -54,7 +54,7 @@ Completion criterion: a concrete image and CPU/GPU configuration are selected. T
 - [x] Update examples and add the `cloud` helper with an isolated Azure profile and a shared local subscription configuration.
 - [x] Retain key-only SSH access, the restricted source address, and the static public IP. Use an SSH tunnel for notebooks.
 - [x] Retain daily auto-shutdown and document how to disable it for long experiments. Owner confirmed daily 11pm MST during Step 001.
-- [ ] Confirm the owner-local Terraform `vm_size` matches the active A100 size and retain the reviewed resize plan; the remote checkout has no personal Terraform settings or authenticated Azure CLI profile.
+- [ ] Confirm the owner-local Terraform `vm_size` matches the active A100 size and retain the reviewed resize plan; the remote project folder has no personal Terraform settings or authenticated Azure CLI profile.
 - [x] Inspect the existing deployment before changing image or region. The current DSVM and managed OS disk were verified during Step 001, and the setup backup was independently copied and verified on the Mac. No image or region change was made.
 - [x] Validate Terraform and review the complete deployment plan, including disk retention and image terms, before provisioning. Re-run the plan before applying if configuration or Azure state changes.
 

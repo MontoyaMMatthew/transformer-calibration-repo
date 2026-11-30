@@ -55,12 +55,11 @@ use the configured full-study counts instead of fixed sample counts in code.
 
 ## Prepare and inspect without GPU inference
 
-From the repository root, after finalizing the source revision, configure
+From the extracted project folder, configure
 `TRANSFORMER_CALIBRATION_PERSISTENT_ROOT` to the absolute storage root containing
-the checkout, caches, and outputs (for example `/workspace` on this Pod). It is
-required even when email is disabled. `scripts/runpod` exports the ignored `.env`;
-see `.env.example` for portable path settings. Git is optional for extracted
-source ZIPs; source hashes remain authoritative.
+the project, caches, and outputs (for example `/workspace` on Runpod). The
+setup commands create the local `.env` file, which `scripts/runpod` loads.
+See the [README path examples](../README.md#paths-in-env) for manual setup.
 
 ```bash
 scripts/runpod -m src.run_experiments --config config/full_study.json \

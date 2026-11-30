@@ -58,7 +58,7 @@ Sources: [network volumes](https://docs.runpod.io/storage/network-volumes), [sto
 
    Check the actual interpreter and NVIDIA driver first. If the baseline cannot be recreated, record the alternative environment and validate it separately; do not silently upgrade dependencies or alter the earlier validated snapshot. The host driver comes from Runpod, not the Python environment.
 
-6. Create a Pod-specific ignored `.env` from [.env.example](../.env.example), replacing every placeholder path with the Runpod repository path. Keep the repository, environment, caches, and artifacts on the mounted volume. Activate these settings in each new shell:
+6. Create a Pod-specific ignored `.env` from [.env.example](../.env.example) and set the persistent root to the mounted volume. Keep the project folder, environment, caches, and artifacts on that volume. Activate these settings in each new shell:
 
    ```bash
    source .venv/bin/activate

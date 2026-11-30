@@ -23,8 +23,8 @@ Defer the full experiment CLI, main dataset sampling, distractor sweeps, analysi
 ### 1. Inspect the existing VM
 
 - [x] Connect using the existing SSH configuration and place or locate the repository on persistent storage.
-- [x] Record the checkout path and Git revision, OS, architecture, CPU count, memory, Python interpreters, disk mounts, and free space.
-- [x] Verify the checkout, future `.venv`, caches, and artifacts are on the managed disk, not temporary storage.
+- [x] Record the project path and Git revision, OS, architecture, CPU count, memory, Python interpreters, disk mounts, and free space.
+- [x] Verify the project folder, future `.venv`, caches, and artifacts are on the managed disk.
 - [x] Confirm the configured shutdown schedule so downloads and checks can complete. Owner confirmed 11pm MST on October 3, 2026.
 
 Deliverable: the observed-host section of `docs/ENVIRONMENT.md`, with paths and facts verified on the VM. No deployment or image replacement is needed.
@@ -63,7 +63,7 @@ Deliverable: a successful short-context CPU validation. CPU runtime is not an es
 ### 5. Preserve the setup and close the step
 
 - [x] Select and record an independent backup directory on the Mac.
-- [x] Copy the environment report, resource manifest, and relevant prepared artifacts there and verify the transferred files. Owner confirmed the copy and verification at `/Volumes/X9/projects/transformer-calibration-backups` on October 3, 2026.
+- [x] Copy the environment report, resource manifest, and relevant prepared artifacts there and verify the transferred files. Owner confirmed the independent copy and verification on October 3, 2026.
 - [x] Confirm `.venv`, cache, `.env`, and generated artifacts remain ignored by Git; commit only source scripts, dependency specifications, examples, and documentation when committing is requested.
 - [x] Update `docs/ENVIRONMENT.md` with actual commands, versions, validation date, limitations, and backup location.
 

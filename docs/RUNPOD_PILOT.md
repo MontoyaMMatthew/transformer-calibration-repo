@@ -19,9 +19,8 @@ the source changes before executing the launch commands below.
 
 ## Current machine and persistent paths
 
-The actual checkout is
-`/workspace/transformer-calibration/transformer-calibration-repo`, already on
-`dev` (starting commit `d1fa0c7`). `/workspace` is a RunPod Standard network
+The project was stored on `/workspace` and used branch `dev` (starting
+commit `d1fa0c7`). `/workspace` is a RunPod Standard network
 volume, mounted from `ca-mtl-1-vast.runpod.net`; it has approximately 94 GiB
 capacity. About 83 GiB remained after installation and resource downloads.
 
@@ -38,9 +37,9 @@ only in this persistent venv, with Transformers 4.57.6 and Datasets 4.8.5.
 including inherited packages is `artifacts/environment/runpod-packages.txt`.
 The Azure CPU/GPU dependency snapshots are preserved unchanged.
 
-All generated research files are under the checkout on `/workspace`:
+All generated research files are under the project folder on `/workspace`:
 
-| Material | Location relative to checkout |
+| Material | Location relative to project folder |
 | --- | --- |
 | Python environment | `.venv/` |
 | Model/tokenizer and datasets | `cache/huggingface/` |
@@ -121,7 +120,7 @@ the main-study batch policy; it does not automatically change the pilot.
 
 ## Launch only after review and commit
 
-Run from `/workspace/transformer-calibration/transformer-calibration-repo`.
+Run from the project folder on `/workspace`.
 These commands are documented for the next step; they have **not** been run.
 
 ```bash

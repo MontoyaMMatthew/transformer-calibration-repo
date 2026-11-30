@@ -1,6 +1,7 @@
 # RunPod migration quick setup
 
-Use this after moving to a new pod with the same network volume mounted at `/workspace`.
+These are owner-specific migration notes for moving to a new pod with the
+same network volume. For the study ZIP, use the [reproduction guide](../README.md).
 
 ## 1. On your Mac, update the SSH alias
 
@@ -35,13 +36,13 @@ ssh runpod
 sh /workspace/restore-tools.sh &&
   . /workspace/codex-env.sh &&
   hash -r &&
-  cd /workspace/transformer-calibration/transformer-calibration-repo &&
+  cd /workspace/transformer-calibration-repo &&
   codex --version &&
   claude --version &&
   git ls-remote --exit-code origin HEAD
 ```
 
-You should see both CLI versions and a Git commit hash followed by `HEAD`. You’re now in the existing project checkout. Start either CLI with `codex` or `claude`.
+You should see both CLI versions and a Git commit hash followed by `HEAD`. Start either CLI from the project folder with `codex` or `claude`.
 
 If a VS Code remote terminal was already open when you ran setup, run `. /workspace/codex-env.sh` in that terminal too.
 
