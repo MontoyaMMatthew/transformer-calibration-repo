@@ -48,7 +48,7 @@ class Scorer:
         torch.cuda.synchronize()
         self.load_seconds = time.perf_counter() - started
 
-    def score(self, cases, prompts):
+    def score(self, cases, prompts, *, on_forward_complete=None):
         import torch
         from torch.nn.attention import SDPBackend, sdpa_kernel
         encoded = [self.tokenizer.encode(p, add_special_tokens=False) for p in prompts]
@@ -65,6 +65,7 @@ class Scorer:
         torch.cuda.synchronize()
         torch.cuda.reset_peak_memory_stats()
         samples, stopped = [], threading.Event()
+        sampling_paused = threading.Event()
 
         def sample():
             free, total = torch.cuda.mem_get_info(0)
@@ -73,24 +74,35 @@ class Scorer:
 
         def monitor():
             while not stopped.wait(0.01):
-                sample()
+                if not sampling_paused.is_set():
+                    sample()
 
         sample()
         watcher = threading.Thread(target=monitor, daemon=True)
         watcher.start()
         started = time.perf_counter()
+        notification_seconds = 0.0
         try:
             with torch.inference_mode(), sdpa_kernel(SDPBackend.FLASH_ATTENTION):
                 output = self.model(input_ids=tokens, attention_mask=mask,
                                     use_cache=False, logits_to_keep=1)
                 if output.logits.shape[1] != 1:
                     raise ValueError("Only answer-position vocabulary logits may be materialized")
+                if on_forward_complete is not None:
+                    # CUDA launches asynchronously. Wait for the forward pass before reporting it.
+                    torch.cuda.synchronize()
+                    # Keep notification I/O out of the scoring time and memory samples.
+                    sampling_paused.set()
+                    notification_started = time.perf_counter()
+                    on_forward_complete(cases)
+                    notification_seconds = time.perf_counter() - notification_started
+                    sampling_paused.clear()
                 scores = [output.logits[i, -1, c["label_token_ids"]].float()
                           for i, c in enumerate(cases)]
                 log_probs = [torch.log_softmax(z, dim=-1) for z in scores]
                 probs = [lp.exp() for lp in log_probs]
             torch.cuda.synchronize()
-            elapsed = time.perf_counter() - started
+            elapsed = time.perf_counter() - started - notification_seconds
             sample()
         finally:
             stopped.set()

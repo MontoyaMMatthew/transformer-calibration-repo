@@ -65,29 +65,20 @@ and `set +a`. Keep `.env` private and configure it separately on each host.
 
 ## When emails are sent
 
-- Starting question preparation: requested question count, seeds, context
-  budgets, estimated duration if earlier preparation timings exist, and next phase.
-- Completing preparation: one combined “questions ready; starting calibration”
-  message. With `--prepare-only`, the message instead says inference has not
-  started and a separate resume command is needed.
-- Starting/resuming inference: saved progress and the upcoming model load.
-  A resume with all results already saved skips this message.
-- Reaching 25%, 50%, or 75% of planned inference evaluations: saved evaluation
-  count, fully completed question count, last saved seed and context, elapsed
-  time, and estimated remaining scoring time. After 15 minutes without a
-  progress email, the next scoring checkpoint sends a progress update.
-- Reaching an explicit `--max-new-records` limit: saved progress and resume guidance.
-- Finishing the invocation: “Inference finished” for inference alone, or
-  “Run finished” after the requested analysis and optional archive verification.
-  Standalone analysis and packaging commands continue to send their own phase updates.
-- An exception or Ctrl-C during an observed phase: phase, known progress,
-  error class, saved result location, and recovery guidance. Consult the local
-  traceback/log for the error details. This process cannot send after SIGKILL,
-  power loss, or loss of the host; external host monitoring is separate.
+- “Preparing questions” goes out at the start of dataset preparation with the
+  question count, seeds, context budgets, and an estimate if timing history exists.
+- “Questions ready. Starting inference” goes out after preparation, before model
+  loading. A preparation-only run sends “Questions ready; awaiting calibration.”
+- “Inference 25% complete,” “Inference 50% complete,” “Inference 75% complete,”
+  and “Inference 100% complete” are based on how many planned inputs have
+  completed the model forward pass. A batch can reach more than one threshold,
+  and each threshold has its own email. Inference progress is entirely event-based.
+- “Run complete” goes out once after requested analysis and optional archive
+  verification. For an inference-only run, the 100% milestone is the last email.
 
-Batches that cross multiple milestones send one email listing all crossed
-thresholds. The final scoring batch is covered by the completion email after
-all requested phases finish.
+An exception or Ctrl-C can send a separate stop alert with the phase, saved
+progress, and log location. Standalone analysis and packaging commands send
+their own phase updates.
 
 ## One completion email for the full run
 
@@ -101,35 +92,28 @@ scripts/runpod -m src.run_experiments --config config/smoke.json \
 ```
 
 The command runs inference, analyzes the saved records, and verifies the archive
-and checksums before sending “Run finished.” After interrupted inference, use
+and checksums before sending “Run complete.” After interrupted inference, use
 `--resume artifacts/runs/smoke-demo` in place of `--config` and `--run-dir`.
 If analysis or packaging had already created outputs, choose fresh output
 paths. The same flags work with a prepared pilot or full study.
 
-## Dynamic progress, estimates, and resume
+## Inference counts and resume
 
-All calibration counts come from the actual saved plan. There are no fixed
-question totals, evaluation totals, seed values, or context lengths in the
-notification calculation. Each validated evaluation contributes to progress
-as soon as its result is saved. An email also reports questions whose entire
-planned set of results is saved. Context-length batching is preserved.
+The saved plan determines the input total. Each planned input contributes once
+as soon as its GPU forward pass completes, before answer scoring or result
+saving. A question with multiple seeds or context lengths contributes one input
+at a time. The startup attention check is outside the plan's inference progress.
 
 Preparation and analysis estimates scale earlier local phase durations by
 question count and by evaluation count × bootstrap resamples, respectively.
-They are rough, provisional estimates; hardware, context lengths, and storage
-can change the actual duration. Without history, emails explicitly say an
-estimate is unavailable. Calibration estimates use mean measured scoring time
-per context length (including saved results on resume), and remain unavailable
-until every remaining length has timing observations. They exclude future
-loading, disk, and notification overhead. No timing is invented from the
-illustrative sample emails.
+They are provisional estimates that depend on hardware, context lengths, and
+storage. Without timing history, the email reports that the estimate is unavailable.
 
 Each run stores successfully sent event IDs in `notifications.json` beside
-its results. Resume reconstructs question completion from validated records
-and avoids repeating successful milestones. Missing thresholds are combined
-at the next checkpoint. Delivery failures are logged, do not interrupt the
-experiment, and are attempted at most once per threshold in an invocation;
-unsent thresholds can be retried on the next resume. SMTP acceptance and local
+its results. Resume uses validated records as the starting progress count and
+retries any unsent milestones those records already meet. Delivery failures are
+logged and the experiment continues. Each milestone has at most one delivery
+attempt per invocation. SMTP acceptance and local
 state saving cannot be atomic: interruption between them can cause a duplicate.
 Preserve notification state when moving/resuming a run.
 

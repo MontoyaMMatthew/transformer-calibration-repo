@@ -141,7 +141,7 @@ scripts/runpod -m src.analyze_results --run artifacts/runs/pilot-a40 \
 ```
 
 Email is disabled by default; no email credentials are needed to run these
-commands. For optional phase and question-progress emails, configure the ignored
+commands. For optional phase and inference milestone emails, configure the ignored
 `.env` on the execution host using [email notification setup](EMAIL_NOTIFICATIONS.md).
 
 Use a persistent terminal session for execution. Resume keeps the saved

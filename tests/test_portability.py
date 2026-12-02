@@ -106,7 +106,8 @@ class PortabilityTests(unittest.TestCase):
                         pass
                     def attention_check(self, *args):
                         return {"status": "mock"}
-                    def score(self, cases, prompts):
+                    def score(self, cases, prompts, *, on_forward_complete):
+                        assert on_forward_complete is None
                         return [{**c, "minimum_headroom_fraction": headroom} for c in cases]
 
                 with (patch.dict(sys.modules, {"transformers": transformers}),

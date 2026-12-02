@@ -15,7 +15,10 @@ from pathlib import Path
 from scripts.setup_common import write_json
 
 LOG = logging.getLogger(__name__)
-INFERENCE_UPDATE_SECONDS = 15 * 60
+
+
+def email_enabled():
+    return os.environ.get("TC_EMAIL_ENABLED", "0").lower() in {"1", "true", "yes"}
 
 
 def duration(seconds):
@@ -24,7 +27,7 @@ def duration(seconds):
 
 def send_email(subject, body):
     """Return False if disabled or unsuccessful. Never expose SMTP error text/secrets."""
-    if os.environ.get("TC_EMAIL_ENABLED", "0").lower() not in {"1", "true", "yes"}:
+    if not email_enabled():
         return False
     host = os.environ.get("TC_SMTP_HOST", "").strip()
     sender = os.environ.get("TC_EMAIL_FROM", "").strip()
@@ -67,12 +70,11 @@ class Notifications:
         self.attempted = set()
         self.phase = "initializing"
         self.started = time.monotonic()
-        self.last_inference_update = self.started
         self.required = defaultdict(set)
-        self.seen = set()
         self.complete = set()
-        self.timing = defaultdict(list)
-        self.plan = []
+        self.saved = set()
+        self.inferred = set()
+        self.total = 0
         try:
             if self.path.exists():
                 self.sent = set(json.loads(self.path.read_text())["sent"])
@@ -102,12 +104,12 @@ class Notifications:
         except Exception as error:
             LOG.warning("Cannot save notification timing (%s); continuing.", type(error).__name__)
 
-    def emit(self, key, title, body, milestones=()):
+    def emit(self, key, title, body):
         if key in self.sent or key in self.attempted:
             return
         self.attempted.add(key)
         if send_email(f"[Calibration | {self.label}] {title}", body):
-            self.sent.update([key, *milestones])
+            self.sent.add(key)
             try:
                 write_json(self.path, {"sent": sorted(self.sent)})
             except Exception as error:
@@ -148,83 +150,47 @@ class Notifications:
 
     def begin(self, plan, records, resumed=False):
         self.phase = "loading model and starting inference"
-        self.plan = plan
+        self.total = len(plan)
         for case in plan:
             self.required[case["question_key"]].add(case["evaluation_id"])
-        self.update(records)
-        if len(self.seen) == len(plan):
-            return
-        prefix = "Resuming inference" if resumed else "Questions ready; starting inference"
-        self.emit(f"start:{time.time_ns()}", prefix,
-                  f"{'Resuming saved plan.' if resumed else 'Question preparation finished.'}\n"
-                  "Loading model and checking GPU before scoring.\n" + self.progress_text() +
-                  f"\nEstimated remaining scoring time: {self.eta()}.\nMilestones count saved inference evaluations.")
-        self.last_inference_update = time.monotonic()
+        for record in records.values():
+            self.record_saved(record)
+        if resumed:
+            self.forward_completed(())  # Recover missed milestones from validated results.
+        else:
+            self.emit("inference-start", "Questions ready. Starting inference",
+                      f"All {len(self.required):,} questions are ready.\n"
+                      f"The run has {self.total:,} planned model inputs. The model is loading.\n"
+                      f"Saved plan: {self.directory}")
 
-    def update(self, records):
-        new = records.keys() - self.seen
-        for eid in new:
-            record = records[eid]
-            qkey = record["question_key"]
-            self.required[qkey].discard(eid)
-            if not self.required[qkey]:
-                self.complete.add(qkey)
-            value = record.get("amortized_forward_and_score_seconds")
-            if value is not None and value > 0:
-                self.timing[record["context_budget"]].append(value)
-        self.seen.update(new)
+    def record_saved(self, record):
+        eid, question = record["evaluation_id"], record["question_key"]
+        self.saved.add(eid)
+        self.inferred.add(eid)
+        self.required[question].discard(eid)
+        if not self.required[question]:
+            self.complete.add(question)
 
     def progress_text(self):
         return (f"Completed questions: {len(self.complete)}/{len(self.required)}\n"
-                f"Saved evaluations: {len(self.seen)}/{len(self.plan)}\n"
+                f"Saved evaluations: {len(self.saved)}/{self.total}\n"
                 f"Results: {self.directory}")
 
-    def eta(self):
-        pending = [c for c in self.plan if c["evaluation_id"] not in self.seen]
-        if any(not self.timing[c["context_budget"]] for c in pending):
-            return "collecting timing data for remaining context lengths"
-        means = {key: sum(values) / len(values) for key, values in self.timing.items()}
-        return duration(sum(means[c["context_budget"]] for c in pending)) + " (scoring only; provisional)"
+    def forward_completed(self, cases):
+        self.inferred.update(case["evaluation_id"] for case in cases)
+        processed = len(self.inferred)
+        for percent in (25, 50, 75, 100):
+            if self.total and 100 * processed >= percent * self.total:
+                body = f"The model has processed {processed:,} of {self.total:,} inputs."
+                if percent == 100 and len(self.saved) < self.total:
+                    body += "\nFinal scoring and result saving are still in progress."
+                self.emit(f"inference:{percent}", f"Inference {percent}% complete", body)
 
-    def checkpoint(self, records, current=None):
-        self.update(records)
-        saved, total = len(self.seen), len(self.plan)
-        if saved == total:
-            return
-        elapsed = time.monotonic()
-        reported = self.sent | self.attempted
-        crossed = [p for p in (25, 50, 75) if 100 * saved >= total * p
-                   and f"inference:{p}" not in reported]
-        if not crossed and elapsed - self.last_inference_update < INFERENCE_UPDATE_SECONDS:
-            return
-        subject = f"Inference progress — {saved}/{total} evaluations saved"
-        body = self.progress_text() + "\n"
-        if crossed:
-            body += f"Inference milestones reached: {', '.join(str(p) + '%' for p in crossed)}\n"
-        if current:
-            body += f"Last saved work: seed={current['distractor_seed']}, context={current['context_budget']} tokens\n"
-        body += f"Elapsed this invocation: {duration(elapsed - self.started)}\nEstimated remaining scoring time: {self.eta()}\n"
-        milestones = [f"inference:{p}" for p in crossed]
-        self.emit(milestones[-1] if milestones else f"inference-update:{saved}", subject, body, milestones)
-        self.attempted.update(milestones)
-        self.last_inference_update = time.monotonic()
-
-    def finished(self, analysis_output=None, archive=None):
-        title = "Inference finished"
-        body = self.progress_text() + "\nAll planned inference evaluations saved and validated."
-        key = "inference-finished"
-        if analysis_output:
-            title = "Run finished"
-            key = f"run-finished:{analysis_output}:{archive}"
-            body += f"\nAnalysis reports and plots: {analysis_output}"
+    def finished(self, analysis_output, archive):
+        body = f"Evaluation is complete.\nAnalysis reports and plots: {analysis_output}"
         if archive:
             body += f"\nVerified archive and checksum sidecars: {archive}"
-        self.emit(key, title, body + f"\nElapsed this invocation: {duration(time.monotonic() - self.started)}")
-
-    def stopped_early(self):
-        self.emit(f"paused:{time.time_ns()}", "Calibration stopped early",
-                  self.progress_text() + "\nRequested evaluation limit reached. Saved results are preserved.\n"
-                  "Resume the same run to continue after input/environment validation.")
+        self.emit("run-finished", "Run complete", body)
 
 
 def main():

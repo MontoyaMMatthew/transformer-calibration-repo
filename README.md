@@ -4,6 +4,8 @@ The full study uses 1,000 MMLU-Pro and 500 ARC-Challenge questions from the held
 
 Extract the supplied ZIP on the GPU machine. Keep the folders together and run commands from the extracted project folder, the directory containing this README.
 
+After setting up the environment, one can use the cli detailed below or there is also a notebook that one can use to run a smoke test or the 640-evaluation pilot, and there is a notebook to reproduce the full test. All of this is detailed below.
+
 ## Compute and runtime
 
 - **GPU.** Use one visible NVIDIA CUDA GPU with native BF16, PyTorch Flash SDPA, and at least **16.2 GiB of usable VRAM**. The completed A40 run peaked at **14.12 GiB reserved by PyTorch** and **14.72 GiB of conservative total device use**, including memory outside the PyTorch allocator. The runner's 16.2 GiB startup requirement adds about 10% headroom to that total. The 48 GB A40 is the measured reference.
@@ -85,7 +87,7 @@ scripts/runpod scripts/download_resources.py
 scripts/runpod scripts/download_resources.py --offline
 ~~~
 
-Email is optional and off by default. Configure it before starting the study if you want inference progress and a final email after archive verification. [Email setup, delivery test, and usage](docs/EMAIL_NOTIFICATIONS.md)
+Email is optional and off by default. When enabled, the combined runner sends dataset setup emails, inference milestones at 25%, 50%, 75%, and 100%, and a final email after analysis and archive verification. [Email setup, delivery test, and usage](docs/EMAIL_NOTIFICATIONS.md)
 
 ## Run the full study with one command
 
@@ -146,7 +148,7 @@ Use these commands in order as an alternative to the one-command workflow. Run e
 
 ## Run from a notebook instead
 
-Run either notebook in **JupyterLab on the GPU host**. On Runpod, open **Connect → Jupyter Lab** under the Pod's HTTP services. On another Linux GPU host, complete the Linux environment setup above, then run `jupyter lab` from the project folder if JupyterLab is installed. Browse to the extracted project's `notebooks/` folder and open the notebook with a Python 3 kernel. The notebooks use the project's Python environment to launch the study. [Runpod JupyterLab connection instructions](https://docs.runpod.io/pods/connect-to-a-pod#jupyterlab)
+Run either notebook in **JupyterLab on the GPU host**. On Runpod, open **Connect → Jupyter Lab** under the Pod's HTTP services. On another Linux GPU host, complete the Linux environment setup above, then run `jupyter lab` from the project folder if JupyterLab is installed. Browse to the extracted project's `notebooks/` folder and open the notebook with a Python 3 kernel. Both notebooks use the same experiment CLI as the terminal commands above. [Runpod JupyterLab connection instructions](https://docs.runpod.io/pods/connect-to-a-pod#jupyterlab)
 
-- [Reproduce the full study](notebooks/full_study_reproduction.ipynb) runs environment setup, all 24,000 evaluations, analysis, and packaging. It checks the result counts and displays example plots.
-- [Quick smoke test](notebooks/pilot_pipeline_walkthrough.ipynb) runs just four real GPU evaluations to check that the pipeline works on the host.
+- The [smoke test and validation pilot walkthrough](notebooks/pilot_pipeline_walkthrough.ipynb) starts with a four-evaluation smoke test on two validation questions. In section 5, set `RUN_PILOT = True` to launch the full validation pilot from `config/pilot.json` with 40 questions and 640 evaluations. Each run writes its own analysis, plots, and verified archive.
+- The [full-study reproduction notebook](notebooks/full_study_reproduction.ipynb) runs setup and all 24,000 evaluations on 1,500 held-out test questions using `config/full_study.json`. It generates analysis and plots, checks the result counts, and verifies the archive checksum.

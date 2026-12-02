@@ -13,7 +13,7 @@ from scripts.setup_common import ROOT, configure_paths, resource_pins
 from src.artifacts import (environment, load_records, load_run, now, persistent_path, read,
                            save, save_manifest, verify_record, writer_lock)
 from src.data import prepare
-from src.notifications import Notifications
+from src.notifications import Notifications, email_enabled
 from src.prompts import HEADING, reconstruct
 
 
@@ -119,6 +119,7 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
     pending = [c for c in plan if c["evaluation_id"] not in records]
     if notifications:
         notifications.begin(plan, records, resumed=notifications.phase != "preparing questions")
+    on_forward_complete = notifications.forward_completed if notifications and email_enabled() else None
     if not pending:
         print(f"All {len(plan)} evaluations already saved; no model loaded", flush=True)
         return True
@@ -154,7 +155,7 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
                               "status": "started; may have been interrupted"})
                     try:
                         prompts = [reconstruct(tokenizer, c, questions, streams) for c in active]
-                        results = scorer.score(active, prompts)
+                        results = scorer.score(active, prompts, on_forward_complete=on_forward_complete)
                         for case, result in zip(active, results, strict=True):
                             result.update(plan_identity=manifest["identity"], run_id=run.name,
                                           attempt=attempts[case["evaluation_id"]])
@@ -164,6 +165,8 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
                                  {"evaluation_id": case["evaluation_id"], "attempt": result["attempt"],
                                   "status": "success", "completed_utc": now()})
                             records[case["evaluation_id"]] = result
+                            if notifications:
+                                notifications.record_saved(result)
                             newly_saved += 1
                             log.info("saved %s (%s/%s)", case["evaluation_id"], len(records), len(plan))
                         print(f"Saved {len(records)}/{len(plan)}; {active[0]['context_budget']} tokens", flush=True)
@@ -177,10 +180,6 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
                         if isinstance(error, (MemoryError, ValueError)) or "out of memory" in str(error).lower():
                             raise
                         log.exception("Batch failed; retrying unchanged pending inputs")
-                if notifications:
-                    saved_batch = {c["evaluation_id"]: records[c["evaluation_id"]]
-                                   for c in batch if c["evaluation_id"] in records}
-                    notifications.checkpoint(saved_batch, next(reversed(saved_batch.values()), None))
                 if pause_after and newly_saved >= pause_after:
                     save(run / "interruption-ready.json", {"saved": newly_saved})
                     while True:  # Internal recovery-test hook; parent kills this process.
@@ -196,8 +195,6 @@ def execute(run, max_new_records=None, pause_after=0, benchmark=None, notificati
             "status": "complete" if len(records) == len(plan) else "incomplete",
             "model_load_seconds": scorer.load_seconds, "execution_wall_seconds": time.perf_counter() - start,
             "hardware": gpu})
-        if notifications and stopped_early and len(records) < len(plan):
-            notifications.stopped_early()
         if len(records) < len(plan) and not stopped_early:
             raise RuntimeError("Experiment incomplete; inspect attempts and completeness before analysis")
         return len(records) == len(plan)
@@ -248,11 +245,10 @@ def main():
             if args.resume:
                 notifications.phase = "validating saved calibration run"
             complete = execute(run, args.max_new_records, args.pause_after, args.benchmark_report, notifications)
-            if complete:
-                if analysis_output:
-                    from src.analyze_results import analyze
-                    notifications.phase = "analysis"
-                    analyze(run, analysis_output, read(ROOT / "config/analysis.json"))
+            if complete and analysis_output:
+                from src.analyze_results import analyze
+                notifications.phase = "analysis"
+                analyze(run, analysis_output, read(ROOT / "config/analysis.json"))
                 if archive:
                     from scripts.package_run import package
                     notifications.phase = "packaging"

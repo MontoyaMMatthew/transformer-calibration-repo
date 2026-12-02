@@ -186,8 +186,12 @@ def test_runner_resume_skips_success_and_rejects_changed_code(synthetic_run, mon
             pass
         def attention_check(self, *args):
             return {"status": "passed"}
-        def score(self, cases, prompts):
+        def score(self, cases, prompts, *, on_forward_complete):
             seen.extend(c["evaluation_id"] for c in cases)
+            assert on_forward_complete is not None
+            on_forward_complete(cases)
+            assert emails[-1][0].endswith("Inference 100% complete")
+            assert not (synthetic_run / "records" / f"{missing['evaluation_id']}.json").exists()
             return [record(c) for c in cases]
 
     monkeypatch.setattr(inference, "Scorer", FakeScorer)
@@ -196,9 +200,11 @@ def test_runner_resume_skips_success_and_rejects_changed_code(synthetic_run, mon
     monkeypatch.setattr(run_experiments, "reconstruct", lambda *args: "mock")
     from src.notifications import Notifications
     emails = []
+    monkeypatch.setenv("TC_EMAIL_ENABLED", "1")
     monkeypatch.setattr("src.notifications.send_email", lambda *args: emails.append(args) or True)
     assert run_experiments.execute(synthetic_run, notifications=Notifications(synthetic_run))
-    assert "Resuming inference" in emails[-1][0]
+    assert len(emails) == 4
+    assert emails[-1][0].endswith("Inference 100% complete")
     assert read(synthetic_run / "execution-summary.json")["status"] == "complete"
     assert seen == [missing["evaluation_id"]]
     assert all((synthetic_run / "records" / name).read_bytes() == contents for name, contents in before.items())
